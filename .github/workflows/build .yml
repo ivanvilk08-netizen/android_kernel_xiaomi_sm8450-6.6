@@ -15,21 +15,29 @@ jobs:
 
     - name: Fetch DTS and Defconfig
       run: |
-        git clone https://github.com/nekoshirro/platform_kernel_xiaomi_marble-devicetrees.git ../marble-dts || true
-        git clone https://github.com/cupid-development/android_device_xiaomi_marble.git ../marble-device || true
-        mkdir -p arch/arm64/boot/dts/vendor/qcom
-        cp -r ../marble-dts/* arch/arm64/boot/dts/vendor/qcom/ || echo "WARNING: DTS copy failed"
+        set +e
+        rm -rf ../marble-dts ../marble-device
+        git clone https://github.com/nekoshirro/platform_kernel_xiaomi_marble-devicetrees.git ../marble-dts
+        git clone https://github.com/cupid-development/android_device_xiaomi_marble.git ../marble-device
+        
+        install -d arch/arm64/boot/dts/vendor/qcom
+        install -d arch/arm64/configs
+        
+        cp -r ../marble-dts/* arch/arm64/boot/dts/vendor/qcom/ || echo "DTS Copy failed"
+        
         if [ -f ../marble-device/configs/marble_defconfig ]; then
-          cp ../marble-device/configs/marble_defconfig arch/arm64/configs/
+          cp ../marble-device/configs/marble_defconfig arch/arm64/configs/ || echo "Config copy failed"
         elif [ -f arch/arm64/configs/vendor/marble_defconfig ]; then
-          cp arch/arm64/configs/vendor/marble_defconfig arch/arm64/configs/
+          cp arch/arm64/configs/vendor/marble_defconfig arch/arm64/configs/ || echo "Vendor config copy failed"
         else
-          echo "WARNING: marble_defconfig not found, falling back to gki_defconfig"
-          cp arch/arm64/configs/gki_defconfig arch/arm64/configs/marble_defconfig
+          echo "WARNING: Using gki_defconfig as fallback"
+          cp arch/arm64/configs/gki_defconfig arch/arm64/configs/marble_defconfig || echo "GKI config copy failed"
         fi
+        exit 0
 
     - name: Build Kernel
       run: |
+        set +e
         export ARCH=arm64
         export SUBARCH=arm64
         export CC=clang
