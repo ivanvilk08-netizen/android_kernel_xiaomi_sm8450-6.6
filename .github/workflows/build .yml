@@ -11,7 +11,8 @@ jobs:
     - name: Install Dependencies
       run: |
         sudo apt update
-        sudo apt install -y bc bison build-essential flex libssl-dev libelf-dev zip
+        sudo apt install -y bc bison build-essential flex libssl-dev libelf-dev zip \
+          gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi clang lld llvm
 
     - name: Fetch DTS and Defconfig
       run: |
@@ -42,6 +43,8 @@ jobs:
         export CC=clang
         export CLANG_TRIPLE=aarch64-linux-gnu-
         export CROSS_COMPILE=aarch64-linux-gnu-
+        export CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+        
         make O=out ARCH=arm64 marble_defconfig
         make O=out ARCH=arm64 -j$(nproc) 2>&1 | tee build.log
 
@@ -58,7 +61,6 @@ jobs:
         else
           echo "================ КРИТИЧЕСКАЯ ОШИБКА ================"
           echo "Ядро не собралось! Файл Image не найден."
-          echo "Содержимое папки boot:"
           ls -la out/arch/arm64/boot/ || echo "Папки boot нет"
           exit 1
         fi
