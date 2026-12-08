@@ -1,0 +1,51 @@
+name: Build Marble Kernel 6.6
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout Kernel
+      uses: actions/checkout@v4
+
+    - name: Install Dependencies
+      run: |
+        sudo apt update
+        sudo apt install -y bc bison build-essential flex libssl-dev libelf-dev zip
+
+    - name: Fetch DTS and Defconfig
+      run: |
+        git clone https://github.com/nekoshirro/platform_kernel_xiaomi_marble-devicetrees.git ../marble-dts
+        git clone https://github.com/cupid-development/android_device_xiaomi_marble.git ../marble-device
+        cp -r ../marble-dts/* arch/arm64/boot/dts/vendor/qcom/
+        # Если конфига нет, создаем базовый на основе gki
+        if [ -f ../marble-device/configs/marble_defconfig ]; then
+          cp ../marble-device/configs/marble_defconfig arch/arm64/configs/
+        else
+          cp arch/arm64/configs/gki_defconfig arch/arm64/configs/marble_defconfig
+        fi
+
+    - name: Build Kernel
+      run: |
+        export ARCH=arm64
+        export SUBARCH=arm64
+        export CC=clang
+        export CLANG_TRIPLE=aarch64-linux-gnu-
+        export CROSS_COMPILE=aarch64-linux-gnu-
+        make O=out ARCH=arm64 marble_defconfig
+        make O=out ARCH=arm64 -j$(nproc)
+
+    - name: Package AnyKernel3
+      run: |
+        git clone https://github.com/osm0sis/AnyKernel3.git anykernel
+        cp out/arch/arm64/boot/Image anykernel/
+        cd anykernel
+        sed -i 's/do.devicecheck=0/do.devicecheck=1/g' anykernel.sh
+        sed -i 's/device.name1=.*/device.name1=marble/g' anykernel.sh
+        zip -r9 ../Kernel_6.6_Marble.zip * -x .git/* *.zip
+
+    - name: Upload Kernel ZIP
+      uses: actions/upload-artifact@v4
+      with:
+        name: Kernel_6.6_Marble
+        path: Kernel_6.6_Marble.zip
