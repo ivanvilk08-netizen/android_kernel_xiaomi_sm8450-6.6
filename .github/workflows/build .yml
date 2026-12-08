@@ -37,7 +37,6 @@ jobs:
 
     - name: Build Kernel
       run: |
-        set +e
         export ARCH=arm64
         export SUBARCH=arm64
         export CC=clang
@@ -49,8 +48,24 @@ jobs:
     - name: Package AnyKernel3
       run: |
         git clone https://github.com/osm0sis/AnyKernel3.git anykernel
-        cp out/arch/arm64/boot/Image anykernel/
+        
+        if [ -f out/arch/arm64/boot/Image ]; then
+          echo "Found Image"
+          cp out/arch/arm64/boot/Image anykernel/
+        elif [ -f out/arch/arm64/boot/Image.gz ]; then
+          echo "Found Image.gz"
+          cp out/arch/arm64/boot/Image.gz anykernel/
+        else
+          echo "================ КРИТИЧЕСКАЯ ОШИБКА ================"
+          echo "Ядро не собралось! Файл Image не найден."
+          echo "Содержимое папки boot:"
+          ls -la out/arch/arm64/boot/ || echo "Папки boot нет"
+          exit 1
+        fi
+        
         cd anykernel
+        if [ -f Image.gz ]; then mv Image.gz Image; fi
+        
         sed -i 's/do.devicecheck=0/do.devicecheck=1/g' anykernel.sh
         sed -i 's/device.name1=.*/device.name1=marble/g' anykernel.sh
         zip -r9 ../Kernel_6.6_Marble.zip * -x .git/* *.zip
