@@ -15,13 +15,23 @@ jobs:
 
     - name: Fetch DTS and Defconfig
       run: |
+        # Клонируем DTS и конфигурацию
         git clone https://github.com/nekoshirro/platform_kernel_xiaomi_marble-devicetrees.git ../marble-dts
         git clone https://github.com/cupid-development/android_device_xiaomi_marble.git ../marble-device
-        cp -r ../marble-dts/* arch/arm64/boot/dts/vendor/qcom/
-        # Если конфига нет, создаем базовый на основе gki
+        
+        # ПРИНУДИТЕЛЬНО создаем папку (на случай если ее нет)
+        mkdir -p arch/arm64/boot/dts/vendor/qcom
+        
+        # Копируем DTS
+        cp -r ../marble-dts/* arch/arm64/boot/dts/vendor/qcom/ || echo "WARNING: DTS copy failed, checking structure..."
+        
+        # Копируем конфиг или делаем базовый
         if [ -f ../marble-device/configs/marble_defconfig ]; then
           cp ../marble-device/configs/marble_defconfig arch/arm64/configs/
+        elif [ -f arch/arm64/configs/vendor/marble_defconfig ]; then
+          cp arch/arm64/configs/vendor/marble_defconfig arch/arm64/configs/
         else
+          echo "WARNING: marble_defconfig not found, falling back to gki_defconfig"
           cp arch/arm64/configs/gki_defconfig arch/arm64/configs/marble_defconfig
         fi
 
@@ -32,8 +42,9 @@ jobs:
         export CC=clang
         export CLANG_TRIPLE=aarch64-linux-gnu-
         export CROSS_COMPILE=aarch64-linux-gnu-
+        # Пытаемся собрать
         make O=out ARCH=arm64 marble_defconfig
-        make O=out ARCH=arm64 -j$(nproc)
+        make O=out ARCH=arm64 -j$(nproc) 2>&1 | tee build.log
 
     - name: Package AnyKernel3
       run: |
