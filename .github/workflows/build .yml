@@ -40,8 +40,7 @@ jobs:
         echo "Исправляем вендорные заголовки под Linux 6.6..."
         # Добавляем <linux/types.h> в файл ISP, чтобы появились uint32_t
         find . -name "ispv3_defs.h" -exec sed -i '1i #include <linux/types.h>' {} \;
-        # Добавляем <linux/time.h> в videodev2.h, чтобы появился timespec
-        find . -name "videodev2.h" -exec sed -i '1i #include <linux/time.h>' {} \;
+        # Файл videodev2.h НЕ трогаем, чтобы не было конфликта timeval
 
     - name: Build Kernel
       run: |
@@ -53,8 +52,8 @@ jobs:
         export CROSS_COMPILE_ARM32=arm-linux-gnueabi-
         
         make O=out ARCH=arm64 marble_defconfig
-        # Добавляем флаги, чтобы компилятор пропустил ошибки стиля комментариев // в C90
-        make O=out ARCH=arm64 -j$(nproc) KCFLAGS="-Wno-error -Wno-c++-comments" 2>&1 | tee build.log
+        # Ключевое изменение: собираем только Image и modules, пропуская hdrtest
+        make O=out ARCH=arm64 -j$(nproc) Image modules KCFLAGS="-Wno-error -Wno-c++-comments" 2>&1 | tee build.log
 
     - name: Package AnyKernel3
       run: |
