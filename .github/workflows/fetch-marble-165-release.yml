@@ -1,0 +1,32 @@
+name: Fetch Marble 6.6.165 release asset
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - seventeen
+    paths:
+      - .github/workflows/fetch-marble-165-release.yml
+
+permissions:
+  contents: read
+
+jobs:
+  fetch-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download exact release ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          url='https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/download/Kkekeke/Marble_HyperT_OS3_5_10_6_6_165_Rootless_Nova_KSU_Skyward_0_6_1_GPU.zip'
+          file='Marble_HyperT_OS3_5_10_6_6_165_Rootless_Nova_KSU_Skyward_0_6_1_GPU.zip'
+          curl --fail --location --retry 3 --output "$file" "$url"
+          echo '6431745a999a7122ee33dd0a8f0d34a7078b3dc150c9178533fa184c0a3c8254  '"$file" | sha256sum --check
+      - name: Upload verified release ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: marble-6.6.165-release-zip
+          path: Marble_HyperT_OS3_5_10_6_6_165_Rootless_Nova_KSU_Skyward_0_6_1_GPU.zip
+          if-no-files-found: error
+          retention-days: 3
