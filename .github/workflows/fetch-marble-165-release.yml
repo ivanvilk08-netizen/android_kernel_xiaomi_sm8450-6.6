@@ -2,9 +2,6 @@ name: Fetch Marble 6.6.165 fixed release asset
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - seventeen
 
 permissions:
   contents: read
