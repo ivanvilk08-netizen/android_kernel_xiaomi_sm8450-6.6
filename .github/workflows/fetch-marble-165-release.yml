@@ -1,6 +1,11 @@
 name: Fetch Marble 6.6.165 Release ZIP
 
 on:
+  push:
+    branches:
+      - tools/fetch-marble-165-release
+    paths:
+      - .github/workflows/fetch-marble-165-release.yml
   workflow_dispatch:
 
 permissions:
