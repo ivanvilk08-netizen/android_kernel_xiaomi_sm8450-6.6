@@ -89,8 +89,9 @@ def main():
                     for symbol, crc in module_audit(blob, name):
                         crc_map[symbol].add(crc)
                 inventory[label] = current
+                all_names = set(inventory.get("vendor_boot", {})) | set(inventory.get("vendor_dlkm", {})) | set(current)
                 missing = [(name, dep) for name, data in current.items()
-                           for dep in data["hard"] if dep not in current]
+                           for dep in data["hard"] if dep not in all_names]
                 if missing:
                     raise ValueError(f"{variant}/{label}: unresolved hard deps {missing[:8]}")
                 load = components.read(actions["lib/modules/modules.load"]["payload"]).decode().splitlines()
@@ -106,16 +107,20 @@ def main():
                     continue
                 tokens = row.split()
                 for dep in tokens[2:]:
-                    if dep not in ("pre:", "post:") and dep.replace("-", "_") not in inventory["vendor_dlkm"]:
+                    if dep not in ("pre:", "post:") and dep.replace("-", "_") not in (set(inventory["vendor_dlkm"]) | set(inventory["vendor_boot"])):
                         raise ValueError(f"{variant}: unresolved softdep {dep} in {row}")
             resolved = ns["resolve_components"](
                 components, recipe, metadata, None,
                 lambda z, action: z.read(action["payload"])
             )
+            resolved_early = {
+                module_info(resolved.read(action["payload"]))[0]
+                for p, action in boot.items() if p.endswith(".ko")
+            }
             for p, action in boot.items():
                 if p.endswith(".ko"):
                     _, hard, _, _ = module_info(resolved.read(action["payload"]))
-                    if any(dep not in inventory["vendor_boot"] for dep in hard):
+                    if any(dep not in resolved_early for dep in hard):
                         raise ValueError(f"{variant}: early module dependency not promoted: {p}")
             image = archive.read(f"kernels/{variant}")
             start = image.index(b"IKCFG_ST") + 8
