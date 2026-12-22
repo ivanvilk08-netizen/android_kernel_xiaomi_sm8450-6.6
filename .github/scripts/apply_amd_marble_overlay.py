@@ -31,9 +31,9 @@ grep -q 'cdsp-loader.o' modules/qcom/opensource/dsp-kernel/Kbuild
 grep -q 'CONFIG_TOUCHSCREEN_GOODIX_BRL=y' modules/qcom/opensource/touch-drivers/config/gki_waipiotouch.conf
 grep -q 'CONFIG_QTS_ENABLE=y' modules/qcom/opensource/touch-drivers/config/gki_waipiotouch.conf
 grep -q 'xiaomi_touch_notify_double_tap' modules/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_gesture.c
-grep -q 'CONFIG_SND_SOC_WSA881X=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
-grep -q 'CONFIG_SND_SOC_WCD937X=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
-grep -q 'CONFIG_SND_SOC_CS35L43=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
+grep -q 'export CONFIG_SND_SOC_WSA881X=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
+grep -q 'export CONFIG_SND_SOC_WCD937X=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
+grep -q 'export CONFIG_SND_SOC_CS35L43=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
 grep -q 'athdiag_procfs_init(void *scn);' modules/qcom/opensource/wlan/qca-wifi-host-cmn/hif/src/ath_procfs.c
 
 # The 25-commit seventeen update is merged on top of AMD's reviewed patchset.
