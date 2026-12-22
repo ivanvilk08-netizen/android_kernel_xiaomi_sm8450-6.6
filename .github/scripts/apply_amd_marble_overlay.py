@@ -54,7 +54,7 @@ if ! git -C modules merge --no-commit --no-ff FETCH_HEAD; then
 fi
 git -C modules commit -m "Merge reviewed seventeen module fixes"
 test "$(git -C modules rev-parse HEAD^2)" = "0866e1a75f33a426beab5a0c1a22ffdc227166ae"
-git -C modules diff --check
+git -C modules diff --check HEAD^1 HEAD
 '''
 
 def git_blob_sha(path: Path) -> str:
