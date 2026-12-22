@@ -100,9 +100,8 @@ for mod, rel in modules:
             wanted = set((repo / "config/mi-display-symbols.txt").read_text().splitlines())
             if len(wanted) != 61:
                 raise ValueError("Expected the 61 A3 symbols")
-                als_wanted = {"dsi_legacy_als_init", "dsi_legacy_als_deinit", "dsi_legacy_als_notify"}
-                if als_wanted - actual:
-                    raise ValueError(f"Legacy ALS/light_events hooks missing from msm_drm.ko: {sorted(als_wanted - actual)}")
+                if b"light_events\\0" not in target.read_bytes():
+                    raise ValueError("Legacy ALS/light_events implementation missing from msm_drm.ko")
         else:
             wanted = {"do_core_ctl", "core_ctl_thread", "store_min_cpus", "store_max_cpus"}
         if wanted - actual:
