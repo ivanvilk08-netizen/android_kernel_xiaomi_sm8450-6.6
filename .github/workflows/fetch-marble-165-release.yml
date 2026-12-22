@@ -1,4 +1,4 @@
-name: Fetch Marble 6.6.165 Release ZIP
+name: Fetch and audit Marble 6.6.165 HyperT OS4.0.6 release ZIP
 
 on:
   push:
@@ -12,24 +12,46 @@ permissions:
   contents: read
 
 jobs:
-  fetch-release:
+  fetch-audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
-      - name: Download exact Release asset
+      - name: Download exact owned Release asset
         shell: bash
         run: |
           set -euo pipefail
-          asset='Marble_HyperT_OS3_5_10_6_6_165_Rootless_Nova_KSU_Skyward_0_6_1_GPU.zip'
-          url='https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/download/Kkekeke/Marble_HyperT_OS3_5_10_6_6_165_Rootless_Nova_KSU_Skyward_0_6_1_GPU.zip'
-          expected='6431745a999a7122ee33dd0a8f0d34a7078b3dc150c9178533fa184c0a3c8254'
+          asset='Marble-6.6.165-HyperT-OS4.0.6-Skyward-updated-6f8cff.zip'
+          url='https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/download/Kkekeke/Marble-6.6.165-HyperT-OS4.0.6-Skyward-updated-6f8cff.zip'
+          expected='edbc1fcdd9e046153c0e558f828eee1d98a01c1b07eb11c122099df5a633a304'
           curl --fail --location --retry 3 --retry-all-errors --connect-timeout 30 --output "$asset" "$url"
           echo "$expected  $asset" | sha256sum --check -
-          ls -lh "$asset"
-      - name: Upload verified ZIP as Actions artifact
+          unzip -t "$asset"
+          echo "ZIP_SHA256=$expected" >> "$GITHUB_STEP_SUMMARY"
+          echo "ZIP_SIZE=$(stat -c %s "$asset")" >> "$GITHUB_STEP_SUMMARY"
+          unzip -Z1 "$asset" > zip-files.txt
+          echo "## ZIP entries" >> "$GITHUB_STEP_SUMMARY"
+          sed -n '1,250p' zip-files.txt >> "$GITHUB_STEP_SUMMARY"
+          echo "## Installer scripts" >> "$GITHUB_STEP_SUMMARY"
+          while IFS= read -r entry; do
+            case "$entry" in
+              *.sh|*/update-binary|*/anykernel.sh|*updater-script)
+                echo "### $entry" >> "$GITHUB_STEP_SUMMARY"
+                unzip -p "$asset" "$entry" | sed -n '1,260p' >> "$GITHUB_STEP_SUMMARY"
+                ;;
+            esac
+          done < zip-files.txt
+          mkdir extracted
+          unzip -q "$asset" -d extracted
+          find extracted -type f -printf '%P\t%s bytes\n' | sort > extracted-files.tsv
+          echo "## Extracted file inventory" >> "$GITHUB_STEP_SUMMARY"
+          sed -n '1,300p' extracted-files.tsv >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload exact ZIP and audit inventory
         uses: actions/upload-artifact@v4
         with:
-          name: marble-6.6.165-release-zip
-          path: Marble_HyperT_OS3_5_10_6_6_165_Rootless_Nova_KSU_Skyward_0_6_1_GPU.zip
+          name: marble-6.6.165-hypert-os406-release-audit
+          path: |
+            Marble-6.6.165-HyperT-OS4.0.6-Skyward-updated-6f8cff.zip
+            zip-files.txt
+            extracted-files.tsv
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
