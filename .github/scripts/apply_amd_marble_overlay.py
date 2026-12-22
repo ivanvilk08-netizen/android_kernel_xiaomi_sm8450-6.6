@@ -97,7 +97,7 @@ def main():
     if script.count(apply_line) != 1:
         raise SystemExit("ThinLTO driver patch application line changed")
     script = script.replace(apply_line, 'git -C modules apply --verbose --whitespace=nowarn "$repo/patches/thinlto/drivers.patch"', 1)
-    anchor = 'sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"\n'
+    anchor = 'sha256sum -c "$repo/config/thinlto-sources.sha256"\n'
     if script.count(anchor) != 1:
         raise SystemExit("ThinLTO checksum insertion point changed")
 
