@@ -1,4 +1,5 @@
 name: Marble 6.6.165 AMD full rebuild
+# Source overlays are verified using Git blob SHA-1 (header + bytes).
 
 on:
   push:
