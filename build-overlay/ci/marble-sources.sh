@@ -62,9 +62,16 @@ grep -q 'MARBLE_LEGACY_ALS' modules/qcom/opensource/display-drivers/msm/Kbuild
 grep -q 'cstate->cwb_enc_mask' modules/qcom/opensource/display-drivers/msm/sde/sde_encoder_phys_wb.c
 grep -q 'sde_sixzone_blob_len_valid' modules/qcom/opensource/display-drivers/msm/sde/sde_color_processing.c
 grep -q 'CONFIG_ARCH_WAIPIO' modules/qcom/opensource/datarmnet/core/Kbuild
-grep -q 'cdsp-loader.o' modules/qcom/opensource/dsp-kernel/Kbuild
+grep -qx 'obj-m := frpc-adsprpc.o cdsp-loader.o' modules/qcom/opensource/dsp-kernel/Kbuild
+grep -q 'CONFIG_ARCH_WAIPIO' modules/qcom/opensource/datarmnet/core/Kbuild
 grep -q 'CONFIG_ARCH_WAIPIO' modules/qcom/opensource/synx-kernel-v1/msm/Kbuild
+grep -q 'CONFIG_SND_SOC_WSA881X=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
+grep -q 'CONFIG_SND_SOC_WCD937X=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
+grep -q 'CONFIG_SND_SOC_CS35L43=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
+grep -q 'CONFIG_TOUCHSCREEN_GOODIX_BRL=y' modules/qcom/opensource/touch-drivers/config/gki_waipiotouch.conf
+grep -q 'int athdiag_procfs_init(void *scn);' modules/qcom/opensource/wlan/qca-wifi-host-cmn/hif/src/ath_procfs.c
 grep -q '!IS_ENABLED(CONFIG_QCOM_MDT_LOADER)' modules/qcom/opensource/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa.c
+grep -q 'MODULE_SOFTDEP("pre: arm_smmu")' modules/qcom/opensource/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa.c
 grep -q 'MODULE_SOFTDEP("pre: msm-mmrm")' modules/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_probe.c
 git -C src apply "$repo/patches/kernel/marble-fp.patch"
 cp "$repo/drivers/input/fingerprint/xiaomi_fingerprint.c" src/drivers/input/fingerprint/
