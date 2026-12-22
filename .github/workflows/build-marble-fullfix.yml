@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: marble-fullfix-${{ github.ref }}
+  group: marble-amd-full-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -35,9 +35,9 @@ jobs:
       CCACHE_MAXSIZE: 2G
       KBUILD_BUILD_USER: build
       KBUILD_BUILD_HOST: marble
-      KBUILD_BUILD_VERSION: '3'
-      KBUILD_BUILD_TIMESTAMP: 'Thu Nov 19 12:00:00 UTC 2026'
-      SOURCE_DATE_EPOCH: '1795089600'
+      KBUILD_BUILD_VERSION: '4'
+      KBUILD_BUILD_TIMESTAMP: 'Tue Dec 22 00:00:00 UTC 2026'
+      SOURCE_DATE_EPOCH: '1797897600'
       LC_ALL: C
       TZ: UTC
     steps:
