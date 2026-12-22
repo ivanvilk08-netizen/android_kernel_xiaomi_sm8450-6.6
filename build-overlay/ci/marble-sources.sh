@@ -34,7 +34,8 @@ cp -R "$repo/drivers/mihw" src/drivers/
 cp "$repo/include/linux/mihw_memlat.h" src/include/linux/
 sha256sum --quiet -c "$repo/config/mihw-sources.sha256"
 git -C modules apply "$repo/patches/drivers/0001-0002-group-e.mbox"
-git -C modules apply "$repo/patches/thinlto/drivers.patch"
+# The patch has three trailing blank-line warnings under Git 2.56; they are non-functional.
+git -C modules apply --whitespace=nowarn "$repo/patches/thinlto/drivers.patch"
 sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"
 
 # The pinned AMD ThinLTO driver patch already carries the complete Marble
