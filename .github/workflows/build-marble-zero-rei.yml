@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: marble66-${{ github.ref }}
+  group: zero-rei-marble66-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
