@@ -236,7 +236,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends zstd python3
+          sudo apt-get install -y --no-install-recommends zstd python3 zip
 
       - name: Download and verify original Skyward ZIP
         env:
