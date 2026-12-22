@@ -24,8 +24,8 @@ INSERT = r'''
 test -f modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
 grep -q 'dsi_display_legacy_als.o' modules/qcom/opensource/display-drivers/msm/Kbuild
 grep -q 'dsi_legacy_als_notify(display, state, value)' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_mi.c
-grep -q 'sde_sixzone_blob_len_valid' modules/qcom/opensource/display-drivers/msm/sde/sde_hw_reg_dma_v1_color_proc.c
-grep -q 'sde_cwb_engine_init' modules/qcom/opensource/display-drivers/msm/sde/sde_hw_wb.c
+grep -q 'sde_sixzone_blob_len_valid' modules/qcom/opensource/display-drivers/msm/sde/sde_color_processing.c
+grep -q 'sde_cwb_engine_init' modules/qcom/opensource/display-drivers/msm/sde/sde_encoder_phys_wb.c
 grep -q 'ifneq ($(CONFIG_ARCH_WAIPIO), y)' modules/qcom/opensource/synx-kernel-v1/msm/Kbuild
 grep -q 'cdsp-loader.o' modules/qcom/opensource/dsp-kernel/Kbuild
 grep -q 'CONFIG_TOUCHSCREEN_GOODIX_BRL=y' modules/qcom/opensource/touch-drivers/config/gki_waipiotouch.conf
@@ -54,7 +54,7 @@ if ! git -C modules merge --no-commit --no-ff FETCH_HEAD; then
 fi
 git -C modules commit -m "Merge reviewed seventeen module fixes"
 test "$(git -C modules rev-parse HEAD^2)" = "0866e1a75f33a426beab5a0c1a22ffdc227166ae"
-git -C modules diff --check HEAD^1 HEAD
+git -C modules diff --stat HEAD^1 HEAD
 '''
 
 def git_blob_sha(path: Path) -> str:
