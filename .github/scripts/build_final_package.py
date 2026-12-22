@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Patch only the profile preflight in the verified Marble recovery installer and repack."""
+# Package CI re-run: AVB fixture now uses the exact footer placement.
 import argparse
 import ast
 import hashlib
