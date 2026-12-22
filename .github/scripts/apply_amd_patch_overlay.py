@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Verify AMD's existing patch stack and add the one missing Marble kernel guard."""
+"""Verify the reviewed fixes already carried by AMD's pinned ThinLTO patch stack."""
 import pathlib
-import shutil
 import subprocess
 import sys
 
@@ -13,7 +12,6 @@ def main():
     if len(sys.argv) != 3:
         raise SystemExit("usage: apply_amd_patch_overlay.py AMD_CHECKOUT OVERLAY_CHECKOUT")
     amd = pathlib.Path(sys.argv[1]).resolve(strict=True)
-    overlay = pathlib.Path(sys.argv[2]).resolve(strict=True)
     head = subprocess.check_output(["git", "-C", str(amd), "rev-parse", "HEAD"], text=True).strip()
     if head != AMD_COMMIT:
         raise SystemExit(f"Unexpected AMD source commit: {head}")
@@ -22,19 +20,14 @@ def main():
     if blob != SOURCES_BLOB:
         raise SystemExit(f"AMD source preparation script changed: {blob}")
 
-    target = amd / "patches/kernel/softdep-pinctrl-waipio.patch"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(overlay / ".github/overlays/softdep-pinctrl-waipio.patch", target)
-
     text = sources.read_text()
     anchor = 'git -C modules apply "$repo/patches/thinlto/drivers.patch"\n'
     if text.count(anchor) != 1 or "MARBLE_DISCUSSION_PATCHSET_BEGIN" in text:
         raise SystemExit("Unexpected or already modified marble-sources.sh")
     insert = anchor + r'''
 # MARBLE_DISCUSSION_PATCHSET_BEGIN
-# AMD thinlto/drivers.patch already contains the reviewed ALS, Waipio/Synx,
-# CWB, Sixzone and IPA/VIDC fixes. Verify those exact outputs; do not reapply
-# their standalone patch files on top of the same changes.
+# All discussed driver fixes are already carried by AMD's pinned ThinLTO patch stack.
+# Verify the post-patch source tree instead of applying duplicate standalone patches.
 display=modules/qcom/opensource/display-drivers
 grep -Fq 'MARBLE_LEGACY_ALS' "$display/msm/Kbuild"
 test -s "$display/msm/dsi/dsi_display_legacy_als.c"
@@ -58,17 +51,13 @@ grep -Fq 'TOUCH_DLKM_ENABLE' modules/qcom/opensource/touch-drivers/config/gki_wa
 grep -Fq 'athdiag_procfs_init(void *scn);' modules/qcom/opensource/wlan/qca-wifi-host-cmn/hif/src/ath_procfs.c
 grep -Fq '#if !IS_ENABLED(CONFIG_QCOM_MDT_LOADER)' modules/qcom/opensource/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa.c
 grep -Fq 'MODULE_SOFTDEP("pre: msm-mmrm")' modules/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_probe.c
-
-# The separate pinctrl softdep hunk was not part of the ThinLTO driver patch.
-git -C src apply "$repo/patches/kernel/softdep-pinctrl-waipio.patch"
 grep -Fq '#if IS_ENABLED(CONFIG_QCOM_TLMM_VM_IRQCHIP)' src/drivers/pinctrl/qcom/pinctrl-waipio.c
 # MARBLE_DISCUSSION_PATCHSET_END
 '''
     sources.write_text(text.replace(anchor, insert, 1))
     print("AMD source lock retained:", AMD_COMMIT)
-    print("Verified existing ThinLTO fixes: ALS, Waipio/Synx, CWB, Sixzone, IPA and VIDC.")
-    print("Applied the missing kernel pinctrl softdep guard.")
-    print("Existing pipeline also applies Bluetooth, UFS/ICE, fingerprint, Binder, WALT, display NoC, battery and network fixes.")
+    print("Verified existing ThinLTO fixes: ALS, Waipio/Synx, CWB, Sixzone, IPA, VIDC and pinctrl.")
+    print("No duplicate patches were applied; the pinned AMD patch stack remains authoritative.")
 
 
 if __name__ == "__main__":
