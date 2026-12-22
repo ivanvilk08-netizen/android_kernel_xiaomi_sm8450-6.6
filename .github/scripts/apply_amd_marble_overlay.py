@@ -85,10 +85,10 @@ def main():
     if script.count(old_root) != 1:
         raise SystemExit("marble-sources.sh repository-root anchor changed")
     script = script.replace(old_root, new_root, 1)
-    trace_anchor = "set -euo pipefail\\n"
+    trace_anchor = "set -euo pipefail\n"
     if script.count(trace_anchor) != 1:
         raise SystemExit("Source script strict-mode anchor changed")
-    script = script.replace(trace_anchor, trace_anchor + "set -x\\n", 1)
+    script = script.replace(trace_anchor, trace_anchor + "set -x\n", 1)
     checksum_line = 'sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"'
     if script.count(checksum_line) != 1:
         raise SystemExit("ThinLTO source checksum command changed")
