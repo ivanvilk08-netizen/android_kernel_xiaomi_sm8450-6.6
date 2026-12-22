@@ -1,5 +1,9 @@
 name: Build Marble Kernel 6.6
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches-ignore:
+      - zero-rei-full-fixes
+  workflow_dispatch:
 
 jobs:
   build:
