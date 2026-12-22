@@ -39,7 +39,7 @@ git -C modules diff --check
 def sha(path):
     data = path.read_bytes()
     h = hashlib.sha1()
-    h.update(b"blob " + str(len(data)).encode() + b"\\0" + data)
+    h.update(b"blob " + str(len(data)).encode() + b"\0" + data)
     return h.hexdigest()
 
 def main():
