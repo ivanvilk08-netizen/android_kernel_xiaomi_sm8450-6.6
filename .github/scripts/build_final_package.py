@@ -117,7 +117,7 @@ def test_helper(stage_bytes):
     validate = namespace["validate_profile_source"]
 
     def dtbo_table(payload):
-        return struct.pack(">8I", 0xD7B7AB1E, 64, 32, 32, 1, 32, 2048, 0) + payload[:32]
+        return struct.pack(">8I", 0xD7B7AB1E, 64, 32, 32, 1, 32, 2048, 0) + payload[:32].ljust(32, b"\\0")
 
     source_table = dtbo_table(b"stock-table-payload")
     target_table = dtbo_table(b"migrated-table-data")
