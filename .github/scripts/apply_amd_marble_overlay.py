@@ -85,6 +85,10 @@ def main():
     if script.count(old_root) != 1:
         raise SystemExit("marble-sources.sh repository-root anchor changed")
     script = script.replace(old_root, new_root, 1)
+    apply_line = 'git -C modules apply "$repo/patches/thinlto/drivers.patch"'
+    if script.count(apply_line) != 1:
+        raise SystemExit("ThinLTO driver patch application line changed")
+    script = script.replace(apply_line, 'git -C modules apply --whitespace=nowarn "$repo/patches/thinlto/drivers.patch"', 1)
     anchor = 'sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"\n'
     if script.count(anchor) != 1:
         raise SystemExit("ThinLTO checksum insertion point changed")
