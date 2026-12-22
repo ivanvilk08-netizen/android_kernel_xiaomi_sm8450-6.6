@@ -37,34 +37,19 @@ git -C modules apply "$repo/patches/drivers/0001-0002-group-e.mbox"
 git -C modules apply "$repo/patches/thinlto/drivers.patch"
 sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"
 
-# Marble display/platform fixes. Keep these out-of-tree sources pinned to the
-# same module revision as the kernel; fail closed if any patch no longer applies.
-mkdir -p modules/qcom/opensource/display-drivers/msm/dsi
-cp "$repo/patches/drivers/als/dsi_display_legacy_als.c" modules/qcom/opensource/display-drivers/msm/dsi/
-cp "$repo/patches/drivers/als/dsi_display_legacy_als.h" modules/qcom/opensource/display-drivers/msm/dsi/
-cp "$repo/patches/drivers/als/dsi_display_legacy_als_abi.h" modules/qcom/opensource/display-drivers/msm/dsi/
-git -C modules apply --check --directory=qcom/opensource/display-drivers "$repo/patches/drivers/als/display-hooks.patch"
-git -C modules apply --directory=qcom/opensource/display-drivers "$repo/patches/drivers/als/display-hooks.patch"
-git -C modules apply --check --directory=qcom/opensource/display-drivers "$repo/patches/drivers/cwb-idle.patch"
-git -C modules apply --directory=qcom/opensource/display-drivers "$repo/patches/drivers/cwb-idle.patch"
-git -C modules apply --check --directory=qcom/opensource/display-drivers "$repo/patches/drivers/sixzone-v17.patch"
-git -C modules apply --directory=qcom/opensource/display-drivers "$repo/patches/drivers/sixzone-v17.patch"
-git -C modules apply --check "$repo/patches/drivers/platform-waipio.patch"
-git -C modules apply "$repo/patches/drivers/platform-waipio.patch"
-# platform-waipio.patch already contains this exact Synx guard; assert rather
-# than applying the duplicate standalone patch a second time.
-git -C modules apply --reverse --check "$repo/patches/drivers/synx-native-waipio-selection.patch"
-git -C modules apply --check "$repo/patches/drivers/softdep-marble-waipio.patch"
-git -C modules apply "$repo/patches/drivers/softdep-marble-waipio.patch"
-
-grep -q 'dsi_legacy_als_notify' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
+# The pinned AMD ThinLTO driver patch already carries the complete Marble
+# display/platform fix set. Verify its post-patch tree; never apply duplicate
+# patches on top of it (the same hunks are present in the reference patch files).
+test -s modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
+test -s modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.h
+test -s modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als_abi.h
 grep -q 'MARBLE_LEGACY_ALS' modules/qcom/opensource/display-drivers/msm/Kbuild
+grep -q 'dsi_legacy_als_notify' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
 grep -q 'cstate->cwb_enc_mask' modules/qcom/opensource/display-drivers/msm/sde/sde_encoder_phys_wb.c
 grep -q 'sde_sixzone_blob_len_valid' modules/qcom/opensource/display-drivers/msm/sde/sde_color_processing.c
 grep -q 'CONFIG_ARCH_WAIPIO' modules/qcom/opensource/datarmnet/core/Kbuild
 grep -Fq 'obj-m := frpc-adsprpc.o cdsp-loader.o' modules/qcom/opensource/dsp-kernel/Kbuild
-grep -q 'CONFIG_ARCH_WAIPIO' modules/qcom/opensource/datarmnet/core/Kbuild
-grep -q 'CONFIG_ARCH_WAIPIO' modules/qcom/opensource/synx-kernel-v1/msm/Kbuild
+grep -q 'ifneq ($(CONFIG_ARCH_WAIPIO), y)' modules/qcom/opensource/synx-kernel-v1/msm/Kbuild
 grep -q 'CONFIG_SND_SOC_WSA881X=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
 grep -q 'CONFIG_SND_SOC_WCD937X=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
 grep -q 'CONFIG_SND_SOC_CS35L43=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
