@@ -1,0 +1,269 @@
+
+name: Marble 6.6.165 HyperT Skyward Full Fix
+
+on:
+  push:
+    branches:
+      - work/marble165-amd-fixset-20261222
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marble-fullfix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kernel:
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [rootless, nova]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    defaults:
+      run:
+        shell: bash
+        working-directory: amd
+    env:
+      VARIANT: ${{ matrix.variant }}
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 2G
+      KBUILD_BUILD_USER: build
+      KBUILD_BUILD_HOST: marble
+      KBUILD_BUILD_VERSION: '3'
+      KBUILD_BUILD_TIMESTAMP: 'Thu Nov 19 12:00:00 UTC 2026'
+      SOURCE_DATE_EPOCH: '1795089600'
+      LC_ALL: C
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: AMD178B/Marble-6.6-Porting
+          ref: 6f8cff6878d021a70ec225a44e0b7a9099f859c5
+          path: amd
+          persist-credentials: false
+
+      - name: Apply reviewed AMD overlay and three-way merge module fixes
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/.github/scripts/apply_amd_marble_overlay.py" --amd "$GITHUB_WORKSPACE/amd"
+
+      - name: Prepare disposable runner
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux ]]
+          free_kib() { df -Pk "$RUNNER_TEMP" | awk 'NR==2{print $4}'; }
+          before=$(free_kib)
+          sudo rm -rf -- /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          if (( $(free_kib) - before < 25*1024*1024 )); then
+            sudo rm -rf -- /opt/hostedtoolcache /usr/local/share/boost /opt/google/chrome /usr/share/swift
+          fi
+          released=$(( $(free_kib) - before ))
+          echo "Reclaimed $((released / 1024)) MiB"
+          if (( released < 25*1024*1024 )); then
+            echo "::warning::SDK cleanup reclaimed less than 25 GiB on this runner"
+          fi
+          if (( $(awk '/^MemAvailable:/{print $2}' /proc/meminfo) < 12*1024*1024 )); then
+            swap="$RUNNER_TEMP/marble.swap"
+            sudo install -m 600 /dev/null "$swap"
+            sudo fallocate -l 12G "$swap"
+            sudo mkswap "$swap"
+            sudo swapon "$swap"
+          fi
+          free -h
+          df -h "$RUNNER_TEMP"
+          (( $(free_kib) >= 25*1024*1024 ))
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bc bison build-essential ccache cmake flex \
+            gcc-aarch64-linux-gnu kmod libelf-dev libssl-dev libdw-dev liblz4-tool libzstd-dev pahole \
+            zlib1g-dev zstd rsync libncurses-dev jq python3 python3-cryptography openssl
+
+      - name: Build pinned DTC and verify signed DTBO before kernel build
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/dtc-1.7.2"
+          git init -q "$src"
+          for url in https://git.kernel.org/pub/scm/utils/dtc/dtc.git https://kernel.googlesource.com/pub/scm/utils/dtc/dtc; do
+            git -C "$src" fetch --depth=1 "$url" refs/tags/v1.7.2:refs/tags/v1.7.2 && break
+          done
+          git -C "$src" checkout --detach v1.7.2
+          test "$(git -C "$src" rev-parse HEAD)" = 2d10aa2afe35527728db30b35ec491ecb6959e5c
+          make -C "$src" -j2 NO_PYTHON=1 NO_YAML=1 dtc
+          "$src/dtc" --version | grep -E 'DTC 1\.7\.2([^0-9]|$)'
+          /usr/bin/python3 ci/dtbo.py "$src/dtc" "$RUNNER_TEMP/verified-dtbo.img"
+
+      - name: Restore ccache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: marble66-${{ matrix.variant }}-${{ runner.os }}-${{ hashFiles('amd/config/upstream-lock.json', 'amd/config/nova-lock.json', 'amd/config/kernels/*') }}-${{ github.sha }}
+          restore-keys: |
+            marble66-${{ runner.os }}-${{ hashFiles('amd/config/upstream-lock.json', 'amd/config/nova-lock.json', 'amd/config/kernels/*') }}-
+            marble66-${{ runner.os }}-
+
+      - name: Restore pinned sources and apply audited patches
+        run: bash ci/marble-sources.sh
+
+      - name: Build Image and in-tree modules
+        run: |
+          clang --version
+          export CCACHE_BASEDIR="$RUNNER_TEMP/marble"
+          ccache -z
+          python3 -u ci/marble-build.py --kernel
+
+      - name: Check Nova built-in symbols
+        if: env.VARIANT == 'nova'
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/marble/out"
+          for want in CONFIG_KSU_SUSFS=y CONFIG_KSU_SUSFS_INLINE_HOOK=y CONFIG_KPM=y CONFIG_KSU_MANUAL_HOOK=y; do
+            grep -qx "$want" "$out/.config"
+          done
+          test -s "$out/System.map"
+          for sym in ksu_init ksu_handle_setresuid susfs_init susfs_add_sus_path \
+                     sukisu_kpm_bridge sukisu_compact_find_symbol __arm64_sys_truncate; do
+            grep -Eq " [TtDdBbRr] ${sym}(\.llvm\.[0-9]+)?\$" "$out/System.map" || {
+              echo "missing Nova symbol: $sym" >&2
+              exit 1
+            }
+            echo "$sym" >> "$RUNNER_TEMP/nova-symbols.txt"
+          done
+          {
+            echo "## Nova built-in symbols"
+            grep -E " [TtDdBbRr] (ksu_init|ksu_handle_setresuid|susfs_init|susfs_add_sus_path|sukisu_kpm_bridge|sukisu_compact_find_symbol|__arm64_sys_truncate)(\.llvm\.[0-9]+)?\$" "$out/System.map"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Apply KernelPatch to the Nova Image
+        if: env.VARIANT == 'nova'
+        run: python3 -u ci/marble-kpm.py
+
+      - name: Check Image certificate and signing key
+        run: python3 -u ci/marble-verify.py --cert-only
+
+      - name: Build 28 external driver groups
+        run: |
+          export CCACHE_BASEDIR="$RUNNER_TEMP/marble"
+          python3 -u ci/marble-build.py --external
+
+      - name: Sign all modules and verify CMS against the Image certificate
+        run: python3 -u ci/marble-verify.py
+
+      - name: Check Marble 6.6 vendor KMI independently of signer identity
+        run: |
+          python3 -B ci/test_marble_kmi.py
+          python3 -B ci/marble_kmi.py "$RUNNER_TEMP/marble/artifacts" --out "$RUNNER_TEMP/kmi.json"
+          echo "Marble 6.6 KMI static checks passed. Runtime cross-load untested." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Archive static KMI report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: kmi-${{ matrix.variant }}-${{ github.sha }}
+          path: ${{ runner.temp }}/kmi.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Image, module archive and build metadata
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: marble66-165-${{ matrix.variant }}-${{ github.sha }}
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 14
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/marble/artifacts/dtbo.img
+            ${{ runner.temp }}/marble/artifacts/early.tar.zst
+            ${{ runner.temp }}/marble/artifacts/Image
+            ${{ runner.temp }}/marble/artifacts/.config
+            ${{ runner.temp }}/marble/artifacts/System.map
+            ${{ runner.temp }}/marble/artifacts/Module.symvers
+            ${{ runner.temp }}/marble/artifacts/modules.tar.zst
+            ${{ runner.temp }}/marble/artifacts/modules.sha256
+            ${{ runner.temp }}/marble/artifacts/certs/signing_key.x509
+            ${{ runner.temp }}/marble/artifacts/verified-modules.tsv
+            ${{ runner.temp }}/marble/artifacts/SHA256SUMS
+
+      - name: Resource usage
+        if: always()
+        run: |
+          df -h "$RUNNER_TEMP"
+          ccache -s || true
+
+  package:
+    needs: kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download Nova build artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: marble66-165-nova-${{ github.sha }}
+          path: ${{ runner.temp }}/build/nova
+
+      - name: Download Rootless build artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: marble66-165-rootless-${{ github.sha }}
+          path: ${{ runner.temp }}/build/rootless
+
+      - name: Install package audit tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd zip kmod python3
+
+      - name: Fetch and verify the existing Skyward ZIP
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 --connect-timeout 20 \
+            "https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/download/Kkekeke/Marble-6.6.165-HyperT-OS4.0.6-Skyward-final.zip" \
+            -o "$RUNNER_TEMP/skyward-base.zip"
+          echo "7e71445a0d782a479ce65478a342cd55a1c49c7c0e287ee5cbc85aa6cb281bbe  $RUNNER_TEMP/skyward-base.zip" | sha256sum --check
+
+      - name: Integrate modules and Image without changing Skyward installer
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/integrate_marble_artifacts.py \
+            --source "$RUNNER_TEMP/skyward-base.zip" \
+            --nova "$RUNNER_TEMP/build/nova" \
+            --rootless "$RUNNER_TEMP/build/rootless" \
+            --run-id "$GITHUB_RUN_ID" \
+            --overlay-commit "$GITHUB_SHA" \
+            --output "$RUNNER_TEMP/Marble-6.6.165-HyperT-OS4.0.6-Skyward-fullfix.zip"
+
+      - name: Upload final installable ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Marble-6.6.165-HyperT-OS4.0.6-Skyward-fullfix
+          path: ${{ runner.temp }}/Marble-6.6.165-HyperT-OS4.0.6-Skyward-fullfix.zip
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+      - name: Publish audited ZIP as a new release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="marble-6.6.165-hypert-os406-skyward-fullfix-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" \
+            "$RUNNER_TEMP/Marble-6.6.165-HyperT-OS4.0.6-Skyward-fullfix.zip" \
+            --title "Marble 6.6.165 HyperT OS 4.0.6 Skyward Full Fix" \
+            --notes "Built from AMD178B Marble 6.6.165 base. Includes the verified AMD patch stack plus the reviewed seventeen module update. Skyward installer and Recovery preserved byte-for-byte. Static KMI/signature checks passed; device runtime boot test remains pending."
+          echo "Release tag: $tag" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum "$RUNNER_TEMP/Marble-6.6.165-HyperT-OS4.0.6-Skyward-fullfix.zip" | tee -a "$GITHUB_STEP_SUMMARY"
