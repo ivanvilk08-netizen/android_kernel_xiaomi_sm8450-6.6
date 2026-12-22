@@ -74,6 +74,11 @@ def main():
     if script.count(anchor) != 1:
         raise SystemExit("ThinLTO checksum insertion point changed")
     script = script.replace(anchor, anchor + INSERT, 1)
+    old_apply = 'git -C modules apply "$repo/patches/thinlto/drivers.patch"'
+    new_apply = 'git -C modules apply --3way "$repo/patches/thinlto/drivers.patch"'
+    if script.count(old_apply) != 1:
+        raise SystemExit("ThinLTO drivers patch apply command changed")
+    script = script.replace(old_apply, new_apply, 1)
     script_path.write_text(script)
     subprocess.run(["bash", "-n", str(script_path)], check=True)
     print("AMD base verified:", AMD_BASE)
