@@ -41,7 +41,8 @@ def main():
     insert = anchor + r'''
 # MARBLE_DISCUSSION_PATCHSET_BEGIN
 # The official AMD source lock remains unchanged; apply the reviewed Marble overlays.
-git -C modules apply "$repo/patches/drivers/platform-waipio.patch"
+# Waipio platform config and Synx guard are already part of AMD's thinlto/drivers.patch.
+# Verify them below instead of applying the duplicate platform-waipio.patch twice.
 git -C modules apply "$repo/patches/drivers/softdep-module-revision.patch"
 git -C src apply "$repo/patches/kernel/softdep-pinctrl-waipio.patch"
 display=modules/qcom/opensource/display-drivers
@@ -59,11 +60,21 @@ test -s "$display/msm/dsi/dsi_display_legacy_als.h"
 test -s "$display/msm/dsi/dsi_display_legacy_als_abi.h"
 grep -Fq 'sde_sixzone_blob_len_valid' "$display/msm/sde/sde_color_processing.c"
 grep -Fq 'wb_enc->wb_fb != NULL' "$display/msm/sde/sde_encoder_phys_wb.c"
+grep -Fq 'ifneq ($(CONFIG_ARCH_WAIPIO), y)' modules/qcom/opensource/audio-kernel/Kbuild
+grep -Fq 'CONFIG_SND_SOC_WSA881X=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
+grep -Fq 'CONFIG_SND_SOC_WCD937X=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
+grep -Fq 'CONFIG_SND_SOC_CS35L43=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
+grep -Fq 'CONFIG_ARCH_WAIPIO' modules/qcom/opensource/datarmnet/core/Kbuild
+grep -Fq 'obj-m := frpc-adsprpc.o cdsp-loader.o' modules/qcom/opensource/dsp-kernel/Kbuild
 grep -Fq 'CONFIG_ARCH_WAIPIO' modules/qcom/opensource/synx-kernel-v1/msm/Kbuild
 grep -Fq 'ifneq ($(CONFIG_ARCH_WAIPIO), y)' modules/qcom/opensource/synx-kernel-v1/msm/Kbuild
 grep -Fq 'CONFIG_ARCH_WAIPIO' modules/qcom/opensource/datarmnet/core/Kbuild
 grep -Fq 'cdsp-loader.o' modules/qcom/opensource/dsp-kernel/Kbuild
+grep -Fq 'CONFIG_MSM_TOUCH=m' modules/qcom/opensource/touch-drivers/config/gki_waipiotouch.conf
+grep -Fq 'CONFIG_QTS_ENABLE=y' modules/qcom/opensource/touch-drivers/config/gki_waipiotouch.conf
 grep -Fq 'CONFIG_TOUCHSCREEN_GOODIX_BRL=y' modules/qcom/opensource/touch-drivers/config/gki_waipiotouch.conf
+grep -Fq 'TOUCH_DLKM_ENABLE' modules/qcom/opensource/touch-drivers/config/gki_waipiotouchconf.h
+grep -Fq 'athdiag_procfs_init(void *scn);' modules/qcom/opensource/wlan/qca-wifi-host-cmn/hif/src/ath_procfs.c
 grep -Fq 'CONFIG_SND_SOC_CS35L43=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
 grep -Fq '#if !IS_ENABLED(CONFIG_QCOM_MDT_LOADER)' modules/qcom/opensource/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa.c
 grep -Fq 'MODULE_SOFTDEP("pre: msm-mmrm")' modules/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_probe.c
@@ -72,7 +83,8 @@ grep -Fq '#if IS_ENABLED(CONFIG_QCOM_TLMM_VM_IRQCHIP)' src/drivers/pinctrl/qcom/
 '''
     sources.write_text(text.replace(anchor, insert, 1))
     print("AMD overlay applied. Source lock:", AMD_COMMIT)
-    print("Applied: ALS, Waipio, Synx, CWB, Sixzone, IPA/VIDC/pinctrl softdep guards.")
+    print("Applied: ALS, CWB, Sixzone and IPA/VIDC/pinctrl softdep guards.")
+    print("Verified: Waipio audio/rmnet/DSP/touch/WLAN config and Synx guard from AMD thinlto/drivers.patch.")
     print("Already applied by pinned pipeline: stable-6.6.165 Bluetooth, UFS/ICE resume, ThinLTO, Millet/Minet, seccomp, fingerprint.")
 
 
