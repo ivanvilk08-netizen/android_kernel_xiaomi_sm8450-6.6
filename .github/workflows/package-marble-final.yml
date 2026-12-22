@@ -135,7 +135,7 @@ jobs:
               recovery=z.read("recovery/skyward-v4"); footer=z.read("recovery/skyward-avb-footer")
               recovery_path=os.path.join(td,"recovery.img")
               with open(recovery_path,"wb") as f:
-                  f.write(recovery); f.write(b"\\0"*4096); f.write(footer)
+                  f.write(recovery); f.write(b"\0"*40); f.write(footer)
               subprocess.run(["python3",os.path.abspath("pycheck/stage/avbtool.py"),"verify_image","--image",recovery_path],cwd=td,check=True)
           print("AVB: HyperT DTBO and Skyward recovery signatures/hash descriptors verified.")
           PY
