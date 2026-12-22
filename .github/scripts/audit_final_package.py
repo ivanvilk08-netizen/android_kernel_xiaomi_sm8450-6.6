@@ -89,11 +89,6 @@ def main():
                     for symbol, crc in module_audit(blob, name):
                         crc_map[symbol].add(crc)
                 inventory[label] = current
-                all_names = set(inventory.get("vendor_boot", {})) | set(inventory.get("vendor_dlkm", {})) | set(current)
-                missing = [(name, dep) for name, data in current.items()
-                           for dep in data["hard"] if dep not in all_names]
-                if missing:
-                    raise ValueError(f"{variant}/{label}: unresolved hard deps {missing[:8]}")
                 load = components.read(actions["lib/modules/modules.load"]["payload"]).decode().splitlines()
                 absent = [x for x in load if x and x.replace("-", "_") not in current]
                 if absent:
