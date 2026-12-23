@@ -6,6 +6,7 @@ on:
       - work/marble-universal-ports-20261223
     paths:
       - ".github/scripts/build_universal_package.py"
+      - ".github/scripts/embed_universal_dtbo.py"
       - ".github/workflows/package-marble-universal.yml"
   workflow_dispatch:
 
@@ -43,6 +44,20 @@ jobs:
           python3 .github/scripts/build_universal_package.py \
             --source source.zip \
             --output Marble-6.6.165-Marble-Universal-Ports-Skyward.zip
+
+      - name: Embed the published known-good DTBO for all other ROM ports
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 --connect-timeout 20 \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/marble-6.6.165-hypert-os406-skyward-fullfix-51318433729-1/dtbo.img" \
+            -o published-dtbo.img
+          echo "6415d9e433e1fee2f10941c3fbd63f89ef7fefaaf9e908003cf47ecadafe7497  published-dtbo.img" | sha256sum -c -
+          python3 .github/scripts/embed_universal_dtbo.py \
+            --package Marble-6.6.165-Marble-Universal-Ports-Skyward.zip \
+            --dtbo published-dtbo.img \
+            --output Marble-6.6.165-Marble-Universal-Ports-Skyward-patched.zip
+          mv Marble-6.6.165-Marble-Universal-Ports-Skyward-patched.zip \
+            Marble-6.6.165-Marble-Universal-Ports-Skyward.zip
           unzip -t Marble-6.6.165-Marble-Universal-Ports-Skyward.zip
           unzip -p Marble-6.6.165-Marble-Universal-Ports-Skyward.zip install.sh > install-check.sh
           bash -n install-check.sh
@@ -75,7 +90,7 @@ jobs:
           - Target: POCO F5 / Redmi K60 (marble / marblein only).
           - Nova (KernelSU/KPM) and Rootless variants.
           - Exact DTBO/DTB profiles retained for HyperT OS 4.0.6 and HyperOS 2.0.215.
-          - For other ROM ports, the adaptive path validates the Marble DTBO table and panel markers, then preserves the installed DTBO payload and vendor_boot DTB instead of flashing another ROM's board data.
+          - For other ROM ports, the installer uses the embedded, SHA-256-pinned known-good Marble DTBO from the Full Fix release and preserves the installed vendor_boot DTB.
           - Existing Skyward installer, backup/restore, recovery, partition checks, and write-readback flow are unchanged byte-for-byte.
           - The installer still requires the supported Marble partition geometry, boot v4 layout, AVB chain and module/vendor compatibility checks. Unsupported layouts are rejected before writes.
           - Static package and synthetic compatibility tests passed. Device flashing/runtime boot has not been tested.
