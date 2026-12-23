@@ -235,7 +235,7 @@ jobs:
             -o "$RUNNER_TEMP/skyward-base.zip"
           echo "7e71445a0d782a479ce65478a342cd55a1c49c7c0e287ee5cbc85aa6cb281bbe  $RUNNER_TEMP/skyward-base.zip" | sha256sum --check
 
-      - name: Integrate modules and Image without changing Skyward installer
+      - name: Integrate modules and Image with guarded Marble port support
         run: |
           set -euo pipefail
           python3 .github/scripts/integrate_marble_artifacts.py \
@@ -264,6 +264,6 @@ jobs:
           gh release create "$tag" \
             "$RUNNER_TEMP/Marble-6.6.165-HyperT-OS4.0.6-Skyward-fullfix.zip" \
             --title "Marble 6.6.165 HyperT OS 4.0.6 Skyward Full Fix" \
-            --notes "Built from AMD178B Marble 6.6.165 base. Includes the verified AMD patch stack plus the reviewed seventeen module update. Skyward installer and Recovery preserved byte-for-byte. Static KMI/signature checks passed; device runtime boot test remains pending."
+            --notes "Built from AMD178B Marble 6.6.165 base. Includes verified AMD patches and Nova/Rootless modules. Original install.sh and Skyward Recovery remain byte-for-byte; staging now supports unlisted Marble ROM ports only when the device DTBO/vendor_boot structure passes checks, preserving the port's own DTBO/DTB and mismatched vendor binaries. Static KMI/signature checks passed; runtime boot tests on individual ports remain pending."
           echo "Release tag: $tag" >> "$GITHUB_STEP_SUMMARY"
           sha256sum "$RUNNER_TEMP/Marble-6.6.165-HyperT-OS4.0.6-Skyward-fullfix.zip" | tee -a "$GITHUB_STEP_SUMMARY"
