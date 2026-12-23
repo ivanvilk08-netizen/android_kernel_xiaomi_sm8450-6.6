@@ -3,7 +3,7 @@ name: Marble Universal ROM Ports Package
 on:
   push:
     branches:
-      - work/marble-universal-ports-dlkm-fit-20261223
+      - work/marble-universal-ports-adaptive-r5.4-20261223
     paths:
       - ".github/scripts/build_universal_package.py"
       - ".github/scripts/embed_universal_dtbo.py"
