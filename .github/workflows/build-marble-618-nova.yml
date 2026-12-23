@@ -107,6 +107,9 @@ jobs:
           grep -qx CONFIG_KPM=y "$o/.config"
           grep -qx CONFIG_KALLSYMS=y "$o/.config"
           grep -qx CONFIG_KALLSYMS_ALL=y "$o/.config"
+          grep -qx CONFIG_HEADERS_INSTALL=y "$o/.config"
+          make -C common O="$o" ARCH=arm64 LLVM=1 headers_install
+          test -s "$o/usr/include/linux/unistd.h"
           make -C common O="$o" ARCH=arm64 LLVM=1 -j"$(nproc)" Image vmlinux marble/ukee.dtb marble/marble-sm7475-pm8008-diag.dtbo
           test -s "$o/arch/arm64/boot/Image"
           test -s "$o/vmlinux"
