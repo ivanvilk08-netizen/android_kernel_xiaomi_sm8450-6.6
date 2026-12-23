@@ -6,7 +6,6 @@ on:
       - work/marble-universal-ports-r5.4.2-full-donor-20261223
     paths:
       - ".github/scripts/build_universal_package.py"
-      - ".github/scripts/inspect_patch_runtime.py"
       - ".github/scripts/embed_universal_dtbo.py"
       - ".github/workflows/package-marble-universal.yml"
   workflow_dispatch:
@@ -38,22 +37,31 @@ jobs:
           unzip -p fullfix-artifact.zip \
             'Marble-6.6.165-HyperT-OS4.0.6-Skyward-fullfix.zip' > source.zip
           echo "bbe2d03796895841f2c9d78d073940e39c062d962c65aee2e3d89385927d2262  source.zip" | sha256sum -c -
-          python3 .github/scripts/inspect_patch_runtime.py source.zip | tee patch-runtime-report.txt
 
-      - name: Upload patch runtime diagnostics
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Marble-Patch-Runtime-Diagnostics
-          path: patch-runtime-report.txt
-          if-no-files-found: error
-          retention-days: 30
-
-
-      - name: Install host EROFS validation tools
+      - name: Install host EROFS and ZIP extraction validation tools
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y erofs-utils
+          sudo apt-get install -y erofs-utils busybox-static
+
+      - name: Verify recovery-compatible runtime extraction profile
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          mkdir -p "$tmp/runtime" "$tmp/work"
+          busybox unzip -q source.zip 'runtime/*' -d "$tmp/runtime"
+          busybox unzip -q source.zip 'stage/*' -d "$tmp/work"
+          busybox unzip -q source.zip 'notices/*' -d "$tmp/work"
+          test -s "$tmp/runtime/runtime/bin/marble-python"
+          test -s "$tmp/runtime/runtime/bin/mkfs.erofs"
+          test -s "$tmp/runtime/runtime/lib/ld-linux-aarch64.so.1"
+          test -s "$tmp/work/stage/stage.py"
+          count=$(find "$tmp/runtime/runtime" -type f | wc -l)
+          bytes=$(du -sb "$tmp/runtime/runtime" | awk '{print $1}')
+          test "$count" -gt 100
+          test "$bytes" -gt 150000000
+          echo "BusyBox runtime extraction passed: files=$count bytes=$bytes"
 
       - name: Build adaptive universal-port ZIP and run compatibility tests
         run: |
@@ -112,24 +120,24 @@ jobs:
           compression-level: 0
 
       - name: Publish universal-port release
-        if: false # diagnostic-only run; r5.4.3 release already exists
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="marble-6.6.165-universal-ports-skyward-r5.4.3-full-donor-fit"
+          tag="marble-6.6.165-universal-ports-skyward-r5.4.4-runtime-storage-fix"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release tag already exists; refusing to overwrite it."
             exit 1
           fi
           cat > release-notes.md <<'EOF'
-          ## Marble 6.6.165 — adaptive ROM-port package (r5.4.3)
+          ## Marble 6.6.165 — adaptive ROM-port package (r5.4.4)
 
           - Target: POCO F5 / Redmi K60 (marble / marblein only).
           - Nova (KernelSU/KPM) and Rootless variants.
           - Exact DTBO/DTB profiles retained for HyperT OS 4.0.6 and HyperOS 2.0.215.
           - For other ROM ports, the installer uses the embedded, SHA-256-pinned known-good Marble DTBO from the Full Fix release and preserves the installed vendor_boot DTB.
-          - Existing Skyward installer, backup/restore, recovery, partition checks, and write-readback flow are unchanged byte-for-byte.
+          - Existing Skyward backup/restore, recovery, partition checks, and write-readback flow are preserved.
+          - The 168 MiB portable patch runtime is extracted to executable userdata storage at `/data/local/tmp`, not recovery `/tmp` (a small tmpfs). The installer requires at least 256 MiB free there, checks the extracted Python/EROFS loader files, keeps staging scripts in the original work area, and cleans the runtime directory on exit. CI exercises the same BusyBox ZIP extraction patterns.
           - `vendor_dlkm` is rebuilt with the recovery-compatible EROFS profile used by r4: LZ4HC level 12 and 64 KiB physical clusters, without optional fragments or deduplication features. CI mounts and inventories a synthetic image with the same flags; the installer also mounts and fully inventories the real image before any partition write.
           - On overwrite ports and full transitions from an older kernel (including 5.10 to 6.6), the complete installed `vendor` filesystem is reconstructed and verified when the module-replacement path is active. Its minimum AVB hash-footer size is calculated on 1 MiB LP extents; only the exact rounded `vendor_dlkm` capacity shortfall is reclaimed from `vendor`. The verified backup and rollback path cover both partition-size changes. Unsupported AVB/module-replacement states fail closed without writes.\n          - AVB verification-disabled ports (top-level vbmeta flag 0x2 or 0x3) are handled according to libavb semantics: descriptors are not treated as active constraints, and the installed vbmeta is preserved byte-for-byte after independent staging checks.
           - AVB-enabled ports retain strict descriptor, chain, image-size, and module/vendor compatibility checks. Unsupported layouts are rejected before writes.
@@ -138,5 +146,5 @@ jobs:
           EOF
           gh release create "$tag" \
             Marble-6.6.165-Marble-Universal-Ports-Skyward.zip \
-            --title "Marble 6.6.165 Universal ROM Ports Skyward r5.4.3 full-install donor fix" \
+            --title "Marble 6.6.165 Universal ROM Ports Skyward r5.4.4 runtime storage fix" \
             --notes-file release-notes.md
