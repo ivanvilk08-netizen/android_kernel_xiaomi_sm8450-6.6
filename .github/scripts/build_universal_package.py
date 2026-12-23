@@ -52,6 +52,120 @@ lp free >/dev/null 2>&1 || fail "Cannot read dynamic partition metadata"'''
     if text.count(old) != 1:
         raise SystemExit("super geometry guard anchor changed")
     text = text.replace(old, new, 1)
+    marker = "save_backup() {"
+    helpers = r'''vendor_original_size=
+vendor_pre_hash=
+undo_vendor_shrink() {
+    test "$mode" = install || return 1
+    test -n "$vendor_original_size" || return 0
+    map vendor || return 1
+    observed=$(size "$(device vendor)") || return 1
+    if test "$observed" -eq "$vendor_original_size"; then
+        test "$(sum "$(device vendor)")" = "$vendor_pre_hash"
+        return
+    fi
+    test "$observed" -lt "$vendor_original_size" || return 1
+    in_use "$(device vendor)" && return 1
+    lp unmap "vendor$slot" >&2 || return 1
+    lp resize "vendor$slot" "$vendor_original_size" >&2 || { map vendor; return 1; }
+    map vendor || return 1
+    test "$(size "$(device vendor)")" = "$vendor_original_size" || return 1
+    unzip -p "$saved" images/vendor.img | dd of="$(device vendor)" bs=1048576 >&2 || return 1
+    sync && test "$(sum "$(device vendor)")" = "$vendor_pre_hash"
+}
+resize_vendor() {
+    current=$(size "$(device vendor)") || fail "Cannot inspect current vendor size"
+    case "$current" in ''|0|*[!0-9]*) fail "Invalid current vendor size";; esac
+    test "$want_vendor" -gt 0 && test "$((want_vendor % 4096))" = 0 ||
+        fail "Invalid target vendor size"
+    if test "$mode" = install; then
+        if test "$staged_mode" != overwrite-vendor; then
+            test "$want_vendor" = "$current" || fail "Unexpected vendor resize outside overwrite mode"
+            return 0
+        fi
+        actual=$(stat -c %s "$storage_stage/vendor.img") || fail "Cannot measure staged vendor"
+        test "$actual" = "$want_vendor" || fail "Staged vendor length mismatch"
+        if test "$want_vendor" -eq "$current"; then return 0; fi
+        test "$want_vendor" -lt "$current" || fail "Vendor donor must not grow"
+        test -n "$saved" || fail "Verified backup required before vendor shrink"
+        vendor_pre_hash=$(awk '$1 == "vendor" {print $4}' "$WORK/restore.txt")
+        test "$(printf %s "$vendor_pre_hash" | wc -c)" -eq 64 &&
+            test "$(sum "$(device vendor)")" = "$vendor_pre_hash" ||
+            fail "vendor changed since backup"
+        vendor_original_size=$current
+        ui "vendor$slot current=$current target=$want_vendor reclaim=$((current-want_vendor)) bytes"
+        lp free 2>&1 | while IFS= read -r line; do ui "super: $line"; done
+    elif test "$mode" = restore; then
+        if test "$want_vendor" -eq "$current"; then return 0; fi
+        test "$want_vendor" -gt "$current" || fail "Unexpected vendor restore size"
+    else
+        fail "Unexpected vendor resize mode"
+    fi
+    ui "Resizing vendor$slot: $current -> $want_vendor"
+    if ! lp unmap "vendor$slot" >&2; then
+        map vendor || fail "Cannot re-map vendor after unmap failure"
+        fail "Cannot unmap vendor"
+    fi
+    started=yes
+    if lp resize "vendor$slot" "$want_vendor" >"$WORK/vendor-resize.log" 2>&1 &&
+        map vendor && test "$(size "$(device vendor)")" = "$want_vendor"; then
+        return 0
+    fi
+    while IFS= read -r line; do ui "$line"; done <"$WORK/vendor-resize.log"
+    if test "$mode" = install && undo_vendor_shrink; then
+        started=no
+        fail "Cannot shrink vendor safely; no partition images written"
+    fi
+    fail "Cannot resize vendor; restore the verified backup in Recovery"
+}
+
+'''
+    if text.count(marker) != 1:
+        raise SystemExit("vendor resize helper insertion point changed")
+    text = text.replace(marker, helpers + marker, 1)
+    old_restore = '''        case "$name:$current" in "$name:$oldsize"|"vendor_dlkm:$newsize") ;; *) fail "Restore size mismatch: $name";; esac'''
+    new_restore = '''        case "$name:$current" in "$name:$oldsize"|"vendor:$newsize"|"vendor_dlkm:$newsize") ;; *) fail "Restore size mismatch: $name";; esac'''
+    if text.count(old_restore) != 1:
+        raise SystemExit("restore size validation anchor changed")
+    text = text.replace(old_restore, new_restore, 1)
+    old_failure = '''    if test "$mode" = install && undo_growth; then
+        ui "原容量与摘要已核验 / Original vendor_dlkm size and SHA-256 verified"
+        ui "Restore ZIP: $saved"
+        started=no
+        fail "Cannot resize vendor_dlkm; no partition images written"
+    fi'''
+    new_failure = '''    if test "$mode" = install && undo_growth; then
+        if undo_vendor_shrink; then
+            ui "Original vendor and vendor_dlkm sizes and SHA-256 values verified"
+            ui "Restore ZIP: $saved"
+            started=no
+            fail "Cannot resize vendor_dlkm; no partition images written"
+        fi
+        fail "vendor_dlkm resize failed and vendor rollback was incomplete; use the verified Restore ZIP"
+    fi'''
+    if text.count(old_failure) != 1:
+        raise SystemExit("vendor_dlkm rollback anchor changed")
+    text = text.replace(old_failure, new_failure, 1)
+    old_resize_call = '''want=$(awk '$1 == "vendor_dlkm" { print $2 }' "$WORK/targets")
+case "$want" in ''|*[!0-9]*) fail "Invalid vendor_dlkm size";; esac'''
+    new_resize_call = '''want=$(awk '$1 == "vendor_dlkm" { print $2 }' "$WORK/targets")
+want_vendor=$(awk '$1 == "vendor" { print $2 }' "$WORK/targets")
+case "$want" in ''|*[!0-9]*) fail "Invalid vendor_dlkm size";; esac
+case "$want_vendor" in ''|*[!0-9]*) fail "Invalid vendor size";; esac'''
+    if text.count(old_resize_call) != 1:
+        raise SystemExit("target-size extraction anchor changed")
+    text = text.replace(old_resize_call, new_resize_call, 1)
+    if text.count("resize_dlkm\nwhile read -r part bytes sha; do") != 1:
+        raise SystemExit("resize call-order anchor changed")
+    text = text.replace("resize_dlkm\nwhile read -r part bytes sha; do",
+                        '''if test "$mode" = install; then
+    resize_vendor
+    resize_dlkm
+else
+    resize_dlkm
+    resize_vendor
+fi
+while read -r part bytes sha; do''', 1)
     return text.encode("utf-8")
 
 def patch_recipes(data):
@@ -256,6 +370,74 @@ def prepare_dtbo_payload(source, archive, prefix, config, profile, old_desc, hdr
         raise SystemExit("--inspect profile call anchor changed")
     text = text.replace(old_inspect, new_inspect, 1)
 
+    old_mode = '''def install_mode(overwrite, source, work):
+    if not overwrite:
+        return "full"
+    with mounted(source["vendor"], work) as base:
+        return "overwrite-vendor" if standby.updates(base) else "overwrite"
+'''
+    new_mode = '''def install_mode(overwrite, source, work):
+    if not overwrite:
+        return "full"
+    # Validate that installed vendor is mountable before selecting the donor path.
+    with mounted(source["vendor"], work):
+        pass
+    return "overwrite-vendor"
+'''
+    if text.count(old_mode) != 1:
+        raise SystemExit("install_mode anchor changed")
+    text = text.replace(old_mode, new_mode, 1)
+    helper_anchor = '''def stage(archive, config, spec, output, private, variant, hardware_root=Path("/proc/device-tree"), *, expected_mode=None):
+'''
+    helper = '''def minimum_hash_partition_size(image_size, limit, descriptor):
+    \"\"\"Smallest 1 MiB LP extent that fits EROFS plus an AVB hash footer.\"\"\"
+    extent = 1 << 20
+    low = ((image_size + extent - 1) // extent) * extent
+    high = (limit // extent) * extent
+    if low > high:
+        raise ValueError("Rebuilt vendor EROFS exceeds its current partition")
+    while low < high:
+        middle = ((low + high) // (2 * extent)) * extent
+        middle = max(low, middle)
+        maximum = int(avb("add_hash_footer", "--calc_max_image_size",
+                          "--partition_size", middle, "--partition_name", "vendor",
+                          "--hash_algorithm", descriptor.hash_algorithm))
+        if maximum >= image_size:
+            high = middle
+        else:
+            low = middle + extent
+    maximum = int(avb("add_hash_footer", "--calc_max_image_size",
+                      "--partition_size", low, "--partition_name", "vendor",
+                      "--hash_algorithm", descriptor.hash_algorithm))
+    if maximum < image_size:
+        raise ValueError("No AVB-safe vendor partition size fits the rebuilt filesystem")
+    return low
+
+
+'''
+    if text.count(helper_anchor) != 1:
+        raise SystemExit("stage() helper insertion point changed")
+    text = text.replace(helper_anchor, helper + helper_anchor, 1)
+    vendor_anchor = '''                recipes.fs_stage(components, base, actions, output, "mkfs.erofs", "vendor",
+                                 target("vendor"), local_updates=local)
+        with mounted(source["vendor_dlkm"], output) as base:
+'''
+    vendor_new = '''                recipes.fs_stage(components, base, actions, output, "mkfs.erofs", "vendor",
+                                 target("vendor"), local_updates=local)
+        if mode == "overwrite-vendor":
+            if hdr.flags != 3 or not replace_module_sets:
+                raise ValueError("Vendor space reclamation requires the verified AVB-disabled module-replacement path")
+            vendor_raw = target("vendor").stat().st_size
+            vendor_original = limits["vendor"]
+            vendor_descriptor = only_hash(old_desc, "vendor")
+            vendor_minimum = minimum_hash_partition_size(vendor_raw, vendor_original, vendor_descriptor)
+            limits["vendor"] = vendor_minimum
+            print(f"vendor EROFS={vendor_raw} current={vendor_original} staged={vendor_minimum} reclaimed={vendor_original-vendor_minimum}", flush=True)
+        with mounted(source["vendor_dlkm"], output) as base:
+'''
+    if text.count(vendor_anchor) != 1:
+        raise SystemExit("vendor filesystem staging anchor changed")
+    text = text.replace(vendor_anchor, vendor_new, 1)
     compile(text, "stage/stage.py", "exec")
     return text.encode("utf-8")
 
@@ -336,6 +518,19 @@ def test_runtime_helpers(stage_bytes, source_zip):
         if output.read_bytes() != packaged:
             raise SystemExit("Exact profile DTBO path changed")
 
+    # Test AVB/LP donor-size search with deterministic metadata overhead.
+    size_node = extract_function(stage_bytes, "minimum_hash_partition_size")
+    class TestDescriptor:
+        hash_algorithm = "sha256"
+    def fake_avb(*args):
+        partition_size = int(args[args.index("--partition_size") + 1])
+        return str(partition_size - 8192)
+    size_ns = {"avb": fake_avb}
+    exec(compile(ast.Module(body=[size_node], type_ignores=[]), "<vendor-size-test>", "exec"), size_ns)
+    if size_ns["minimum_hash_partition_size"](3 * (1 << 20), 16 * (1 << 20), TestDescriptor()) != 4 * (1 << 20):
+        raise SystemExit("Minimum AVB-safe vendor LP extent calculation failed")
+    if 'return "overwrite-vendor"' not in stage_bytes.decode("utf-8"):
+        raise SystemExit("Universal overwrite no longer stages vendor as an LP donor")
     # Exercise a valid multi-overlay DTBO layout that was previously rejected.
     compat_src = source_zip.read("stage/compat.py").decode("utf-8")
     ctree = ast.parse(compat_src)
