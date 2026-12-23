@@ -32,7 +32,7 @@ The AMD 6.6 build lock identifies SukiSU-Nova \`builtin-new\` revision
 \`5a3ec4145059ed2c4f22c70a16a28a616e104c33\`, SUSFS 6.6 patch and KernelPatch 0.14.0.
 Those 6.6 SUSFS hunks are not assumed compatible with ACK 6.18. Nova must be rebased to 6.18 with:
 - Kconfig/Kbuild integration and required hooks verified against the pinned Nova revision;
-- a SUSFS branch/patch explicitly supporting the 6.18 API, or SUSFS disabled until a valid port exists;
+- evaluate the experimental 6.12-to-6.18 SUSFS port published by WildKernels; rebase its 6.18 API, mount-ID and page-compat fixes against this exact ACK tree, then adapt Nova's KSU-side hooks. It is not a ready-made Nova patch;
 - KPM built and applied only after the unpatched Image is validated;
 - post-olddefconfig assertions and symbol checks;
 - separate rootless and Nova artifacts, never mixing their modules/configs.
