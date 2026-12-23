@@ -36,8 +36,8 @@ def main() -> None:
 
     src = once(
         src,
-        r"memset(req_msg.data, '\0', sizeof(req_msg.data));\n\tstrncpy(req_msg.data, buf, count);",
-        r"memset(req_msg.data, '\0', sizeof(req_msg.data));\n\tmemcpy(req_msg.data, buf, min(count, sizeof(req_msg.data) - 1));",
+        "memset(req_msg.data, '\\0', sizeof(req_msg.data));\n\tstrncpy(req_msg.data, buf, count);",
+        "memset(req_msg.data, '\\0', sizeof(req_msg.data));\n\tmemcpy(req_msg.data, buf, min(count, sizeof(req_msg.data) - 1));",
         "wls_debug_store bounded copy",
     )
 
