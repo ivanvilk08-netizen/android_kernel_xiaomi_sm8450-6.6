@@ -7,7 +7,7 @@ import shutil
 import subprocess
 
 PINNED_COMMIT = "4d2be92086794b33afad813e7e032dab99a97623"
-PINNED_TAG = "v3.0.0"
+PINNED_VERSION_LINE = "v3.0.0"
 
 def fail(message: str) -> None:
     raise SystemExit(f"ERROR: {message}")
@@ -52,7 +52,7 @@ def main() -> None:
 
     kbuild = dest / "Kbuild"
     text = kbuild.read_text()
-    start_marker = "REPO_OWNER  = shirkneko"
+    start_marker = "REPO_OWNER  := shirkneko"
     slash = chr(92)
     end_marker = 'ccflags-y += -DKSU_VERSION_FULL=' + slash + '"$(KSU_VERSION_FULL)' + slash + '"'
     start, end = text.find(start_marker), text.find(end_marker)
