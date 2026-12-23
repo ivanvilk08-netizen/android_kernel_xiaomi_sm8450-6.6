@@ -75,7 +75,7 @@ def patch_recipes(data):
         raise SystemExit("vendor_dlkm EROFS compressor anchor changed")
     text = text.replace(old, new, 1)
     compile(text, "stage/recipes.py", "exec")
-    if ('"-C65536"' not in text or '"-Efragments,dedupe"' not in text
+    if ('"-C65536"' not in text or '"-Efragments,dedupe"' in text
             or '"-Eall-fragments,dedupe"' in text or '"-zlz4hc,9"' in text):
         raise SystemExit("vendor_dlkm recovery-compatible compression policy regression")
     return text.encode("utf-8")
