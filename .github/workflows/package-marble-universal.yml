@@ -105,13 +105,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="marble-6.6.165-universal-ports-skyward-r5.4-adaptive-dlkm-fit"
+          tag="marble-6.6.165-universal-ports-skyward-r5.4.1-adaptive-dlkm-fit"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release tag already exists; refusing to overwrite it."
             exit 1
           fi
           cat > release-notes.md <<'EOF'
-          ## Marble 6.6.165 — adaptive ROM-port package (r5.4)
+          ## Marble 6.6.165 — adaptive ROM-port package (r5.4.1)
 
           - Target: POCO F5 / Redmi K60 (marble / marblein only).
           - Nova (KernelSU/KPM) and Rootless variants.
