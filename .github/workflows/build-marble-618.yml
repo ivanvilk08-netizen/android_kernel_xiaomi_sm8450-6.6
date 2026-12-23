@@ -40,15 +40,20 @@ jobs:
         run: |
           set -euxo pipefail
           sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wget gnupg
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential ccache cmake flex g++ gcc-aarch64-linux-gnu \
             git libdw-dev libelf-dev liblz4-tool libncurses-dev libssl-dev \
-            libzstd-dev lld llvm clang libclang-dev pahole python3 qemu-user-static \
+            libzstd-dev lld-21 llvm-21 clang-21 libclang-21-dev pahole python3 qemu-user-static \
             rsync zlib1g-dev zstd
           rustup toolchain install 1.93.1 --profile minimal
           rustup default 1.93.1
           rustup component add rust-src --toolchain 1.93.1
           rustc --version
+          export PATH="/usr/lib/llvm-21/bin:$HOME/.cargo/bin:$PATH"
           clang --version
 
       - name: Verify and materialize pinned 6.18 source
@@ -61,11 +66,11 @@ jobs:
           C="$RUNNER_TEMP/marble-src/common" X="$(mktemp -d)" python3 tests/test-v325.py
 
       - name: Configure and build 4K kernel baseline
-        working-directory: \${{ runner.temp }}/marble-src
+        working-directory: ${{ runner.temp }}/marble-src
         run: |
           set -euxo pipefail
-          export PATH="$HOME/.cargo/bin:$PATH"
-          export LIBCLANG_PATH="$(find /usr/lib -name 'libclang.so*' -o -name 'libclang-*.so*' | head -n1)"
+          export PATH="/usr/lib/llvm-21/bin:$HOME/.cargo/bin:$PATH"
+          export LIBCLANG_PATH="/usr/lib/llvm-21/lib/libclang.so.1"
           export RUST_LIB_SRC="$HOME/.rustup/toolchains/1.93.1-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library"
           o="$PWD/out/rootless/diag-v3.25"
           mkdir -p "$o"
@@ -78,7 +83,7 @@ jobs:
           cp "$o/.config" "$RUNNER_TEMP/marble-618.config"
 
       - name: Build all rootless external module batches
-        working-directory: \${{ runner.temp }}/marble-src
+        working-directory: ${{ runner.temp }}/marble-src
         run: |
           set -euxo pipefail
           export PATH="$HOME/.cargo/bin:$PATH"
@@ -88,7 +93,7 @@ jobs:
 
       - name: Collect diagnostic outputs (not flashable)
         if: always()
-        working-directory: \${{ runner.temp }}/marble-src
+        working-directory: ${{ runner.temp }}/marble-src
         run: |
           set +e
           root="$PWD/out/rootless/diag-v3.25"
@@ -105,8 +110,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: marble-618-rootless-diagnostic-\${{ github.sha }}
-          path: \${{ runner.temp }}/marble-618-artifacts/
+          name: marble-618-rootless-diagnostic-${{ github.sha }}
+          path: ${{ runner.temp }}/marble-618-artifacts/
           if-no-files-found: warn
           retention-days: 14
           compression-level: 0
