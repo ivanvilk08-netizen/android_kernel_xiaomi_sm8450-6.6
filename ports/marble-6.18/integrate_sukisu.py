@@ -86,7 +86,7 @@ def main() -> None:
             fail(f"pinned SukiSU source missing {item}")
     (workspace / "SUKISU-NOVA-SOURCE.txt").write_text(
         f"repository=https://github.com/SukiSU-Nova/SukiSU-Nova\nrelease_line={PINNED_VERSION_LINE}\n"
-        f"ref=main\\ncommit={PINNED_COMMIT}\nkernel_source=kernel/\n"
+        f"ref=main\ncommit={PINNED_COMMIT}\nkernel_source=kernel/\n"
         "version_scheme=30000 + git rev-list --count HEAD + 996\n"
         f"build_version_full=v3.0.0-{actual[:8]}@main\nnetwork_version_lookup=disabled\n"
     )
