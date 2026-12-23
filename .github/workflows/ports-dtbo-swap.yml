@@ -1,0 +1,88 @@
+name: Inspect known-good DTBO for universal Ports package
+
+on:
+  push:
+    branches: [codex/ports-dtbo-swap]
+    paths:
+      - .github/workflows/ports-dtbo-swap.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the published known-good DTBO asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          url='https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/download/marble-6.6.165-hypert-os406-skyward-fullfix-51318433729-1/dtbo.img'
+          curl --fail --location --retry 4 --retry-all-errors --output dtbo.img "$url"
+          test "$(stat -c %s dtbo.img)" = 25165824
+          echo '6415d9e433e1fee2f10941c3fbd63f89ef7fefaaf9e908003cf47ecadafe7497  dtbo.img' | sha256sum --check
+      - name: Parse DT table and export each overlay unchanged
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, re, struct
+          from pathlib import Path
+          data = Path('dtbo.img').read_bytes()
+          H = struct.unpack_from('>8I', data, 0)
+          magic, total, hs, es, count, entries_off, page, version = H
+          if magic != 0xD7B7AB1E or hs != 32 or es != 32 or not 1 <= count <= 64:
+              raise SystemExit(f'Unexpected DT table header: {H!r}')
+          if not 32 <= entries_off <= total or entries_off + count * es > total or total > len(data):
+              raise SystemExit('DT table bounds are invalid')
+          out = Path('dtbo-inspect')
+          (out / 'candidates').mkdir(parents=True, exist_ok=True)
+          rows = []
+          for i in range(count):
+              size, offset, ident, rev, *custom = struct.unpack_from('>8I', data, entries_off + i * es)
+              if not size or offset < entries_off + count * es or offset + size > total:
+                  raise SystemExit(f'Invalid entry {i}: size={size} offset={offset}')
+              blob = data[offset:offset + size]
+              if blob[:4] != bytes.fromhex('d00dfeed'):
+                  raise SystemExit(f'Entry {i} is not a valid FDT blob')
+              strings = [x.decode('ascii', 'ignore') for x in re.findall(rb'[ -~]{4,}', blob)]
+              joined = '\n'.join(strings).lower()
+              features = {
+                  'goodix_gt9916s': 'goodix,gt9916s' in joined or 'gt9916s' in joined,
+                  'm16t_touch': 'm16t-touch@0' in joined,
+                  'synaptics_tcm': 'synaptics,tcm-i2c' in joined or 'synaptics_tcm@' in joined,
+                  'touch_irq_gpio': 'irq-gpio' in joined,
+                  'touch_reset_gpio': 'reset-gpio' in joined,
+              }
+              table_total = 64 + size
+              header = struct.pack('>8I', magic, table_total, hs, es, 1, 32, page, version)
+              entry = struct.pack('>8I', size, 64, ident, rev, *custom)
+              candidate = header + entry + blob
+              name = f'candidates/overlay-{i:02d}.dtbo'
+              (out / name).write_bytes(candidate)
+              row = {
+                  'index': i, 'size': size, 'offset': offset, 'id': ident, 'rev': rev,
+                  'custom': custom, 'blob_sha256': hashlib.sha256(blob).hexdigest(),
+                  'single_entry_dtbo_sha256': hashlib.sha256(candidate).hexdigest(),
+                  'features': features,
+              }
+              rows.append(row)
+              print(json.dumps(row, sort_keys=True))
+          report = {
+              'image_sha256': hashlib.sha256(data).hexdigest(), 'image_size': len(data),
+              'table_total_size': total, 'header': H, 'entries': rows,
+          }
+          (out / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
+          (out / 'dtbo.img').write_bytes(data)
+          print('OVERLAY_CANDIDATES=' + str(count))
+          print('GOODIX_M16T_MATCHES=' + str([r['index'] for r in rows if r['features']['goodix_gt9916s'] and r['features']['m16t_touch']]))
+          PY
+      - name: Upload exact asset and extracted overlay candidates
+        uses: actions/upload-artifact@v4
+        with:
+          name: ports-known-good-dtbo-inspection
+          path: dtbo-inspect/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
