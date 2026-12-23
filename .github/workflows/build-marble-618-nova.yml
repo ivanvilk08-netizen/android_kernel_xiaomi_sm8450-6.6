@@ -69,8 +69,8 @@ jobs:
           set -euxo pipefail
           sha256sum -c SHA256SUMS
           python3 prepare.py "$RUNNER_TEMP/marble-src"
-          python3 "$GITHUB_WORKSPACE/ports/marble-6.18/audit_6_6_carryover.py" "$RUNNER_TEMP/marble-src/common"
           python3 "$GITHUB_WORKSPACE/ports/marble-6.18/apply_6_6_ufs_fixes.py" "$RUNNER_TEMP/marble-src/common" "$RUNNER_TEMP/marble-src/devicetrees"
+          python3 "$GITHUB_WORKSPACE/ports/marble-6.18/audit_6_6_carryover.py" "$RUNNER_TEMP/marble-src/common"
           python3 "$GITHUB_WORKSPACE/ports/marble-6.18/apply_6_6_safety.py" "$RUNNER_TEMP/marble-src/common"
           python3 tests/test-u.py
           C="$RUNNER_TEMP/marble-src/common" X="$(mktemp -d)" python3 tests/test-v325.py
