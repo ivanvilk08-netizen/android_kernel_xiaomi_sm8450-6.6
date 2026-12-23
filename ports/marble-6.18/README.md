@@ -1,0 +1,42 @@
+# Marble 6.18 port track
+
+Target: POCO F5 / Redmi Note 12 Turbo, codename \`marble\`, SM7475/Ukee, ARM64 4K pages.
+
+## Strategy
+
+AMD178B Marble 6.18.39 is the base. The working 6.6.165 tree is a reference and donor for fixes, not a source tree to copy wholesale. Every candidate fix is classified before adaptation:
+
+1. Keep as-is only when source/API is identical (rare).
+2. Rebase semantically when the 6.18 implementation moved or changed interfaces.
+3. Do not port when AMD 6.18 already contains the fix or has a newer implementation.
+4. Reject if it changes ABI, boot flow, memory layout, or device behavior without evidence.
+
+The first CI job builds AMD's published Rootless Diag V3.25 baseline and its external-module batches. It is intentionally not a flashable ZIP and does not claim Android boot support.
+
+## 6.6 fixes to audit against 6.18
+
+| 6.6 commit | Area | 6.18 treatment |
+|---|---|---|
+| \`8c6a5d1e9a\`, \`468ba01a23\` | DWC3 MSM role/stop sequencing | Compare against AMD V3.20–V3.25 DWC3/FunctionFS fixes first; never overlay blindly. |
+| \`824beb1c94\`, \`5ea7de92a2\` | QTI charger sysfs safety and blank-state initialization | Rebase only if the corresponding 6.18 QTI charger code exists and lifetime/locking match. |
+| \`fb8a17c3a8\` | Xiaomi thermal sysfs format and cleanup | Check 6.18 thermal-core API and sysfs ownership; preserve error paths. |
+| \`577b7a57f2\` | FPC1540 notifier retry and BLANK_LP | Compare notifier registration/lifetime and panel event model. |
+| \`71b551b691\`, \`82b5320001\` | Goodix TEE open/unlock and panel notifier | Rebase against AMD's 6.18 Goodix/QTS port; do not copy 6.6 notifier internals. |
+| \`73531b171e\` | Input fingerprint panel notifier release | Audit teardown ordering and notifier unregister synchronization. |
+| \`764dd96c54\` | WALT input boost cpufreq reference leak/error unlock | Preserve ACK scheduler; re-evaluate cpufreq APIs and error unwinding in 6.18. |
+| \`225ffe72c6\` | KernelSU-Next v3.4.2 | Not SukiSU-Nova; do not import as Nova integration. |
+
+## Nova integration gate
+
+The AMD 6.6 build lock identifies SukiSU-Nova \`builtin-new\` revision
+\`5a3ec4145059ed2c4f22c70a16a28a616e104c33\`, SUSFS 6.6 patch and KernelPatch 0.14.0.
+Those 6.6 SUSFS hunks are not assumed compatible with ACK 6.18. Nova must be rebased to 6.18 with:
+- Kconfig/Kbuild integration and required hooks verified against the pinned Nova revision;
+- a SUSFS branch/patch explicitly supporting the 6.18 API, or SUSFS disabled until a valid port exists;
+- KPM built and applied only after the unpatched Image is validated;
+- post-olddefconfig assertions and symbol checks;
+- separate rootless and Nova artifacts, never mixing their modules/configs.
+
+## Release gate
+
+No flashable installer until Image + DTB/DTBO + every external module share one build identity; Module.symvers/CRC and dependency closure pass; firmware and load order are audited; Recovery uses only matching 6.18 modules; boot/Recovery rollback is preserved; package checks codename, slot, partition sizes and AVB state. USB OTG is not accepted on Kconfig presence alone: host enumeration, mass storage, gadget EP0, FunctionFS and stable ADB/MTP must be tested separately.
