@@ -390,7 +390,7 @@ def prepare_dtbo_payload(source, archive, prefix, config, profile, old_desc, hdr
     helper_anchor = '''def stage(archive, config, spec, output, private, variant, hardware_root=Path("/proc/device-tree"), *, expected_mode=None):
 '''
     helper = '''def minimum_hash_partition_size(image_size, limit, descriptor):
-    \"\"\"Smallest 1 MiB LP extent that fits EROFS plus an AVB hash footer.\"\"\"
+    """Smallest 1 MiB LP extent that fits EROFS plus an AVB hash footer."""
     extent = 1 << 20
     low = ((image_size + extent - 1) // extent) * extent
     high = (limit // extent) * extent
@@ -414,6 +414,15 @@ def prepare_dtbo_payload(source, archive, prefix, config, profile, old_desc, hdr
     return low
 
 
+def vendor_donor_size(image_size, current_limit, dlkm_growth, descriptor):
+    minimum = minimum_hash_partition_size(image_size, current_limit, descriptor)
+    if dlkm_growth <= 0:
+        return current_limit
+    extent = 1 << 20
+    reclaim = ((dlkm_growth + extent - 1) // extent) * extent
+    return max(minimum, current_limit - reclaim)
+
+
 '''
     if text.count(helper_anchor) != 1:
         raise SystemExit("stage() helper insertion point changed")
@@ -430,14 +439,26 @@ def prepare_dtbo_payload(source, archive, prefix, config, profile, old_desc, hdr
             vendor_raw = target("vendor").stat().st_size
             vendor_original = limits["vendor"]
             vendor_descriptor = only_hash(old_desc, "vendor")
-            vendor_minimum = minimum_hash_partition_size(vendor_raw, vendor_original, vendor_descriptor)
-            limits["vendor"] = vendor_minimum
-            print(f"vendor EROFS={vendor_raw} current={vendor_original} staged={vendor_minimum} reclaimed={vendor_original-vendor_minimum}", flush=True)
         with mounted(source["vendor_dlkm"], output) as base:
 '''
     if text.count(vendor_anchor) != 1:
         raise SystemExit("vendor filesystem staging anchor changed")
     text = text.replace(vendor_anchor, vendor_new, 1)
+    old_dlkm_end = '''    if limits["vendor_dlkm"] > config["dlkm_max"]:
+        raise ValueError("Rebuilt vendor_dlkm exceeds this package's verified capacity")
+    print(f'vendor_dlkm EROFS={raw_length} current={original_dlkm_limit} staged={limits["vendor_dlkm"]}', flush=True)'''
+    new_dlkm_end = '''    if limits["vendor_dlkm"] > config["dlkm_max"]:
+        raise ValueError("Rebuilt vendor_dlkm exceeds this package's verified capacity")
+    if mode == "overwrite-vendor":
+        dlkm_growth = max(0, limits["vendor_dlkm"] - original_dlkm_limit)
+        vendor_target = vendor_donor_size(vendor_raw, vendor_original, dlkm_growth, vendor_descriptor)
+        limits["vendor"] = vendor_target
+        print(f"vendor EROFS={vendor_raw} current={vendor_original} staged={vendor_target} reclaimed={vendor_original-vendor_target} dlkm_extra={dlkm_growth}", flush=True)
+    print(f'vendor_dlkm EROFS={raw_length} current={original_dlkm_limit} staged={limits["vendor_dlkm"]}', flush=True)'''
+    if text.count(old_dlkm_end) != 1:
+        raise SystemExit("DLKM capacity completion anchor changed")
+    text = text.replace(old_dlkm_end, new_dlkm_end, 1)
+
     compile(text, "stage/stage.py", "exec")
     return text.encode("utf-8")
 
@@ -529,6 +550,12 @@ def test_runtime_helpers(stage_bytes, source_zip):
     exec(compile(ast.Module(body=[size_node], type_ignores=[]), "<vendor-size-test>", "exec"), size_ns)
     if size_ns["minimum_hash_partition_size"](3 * (1 << 20), 16 * (1 << 20), TestDescriptor()) != 4 * (1 << 20):
         raise SystemExit("Minimum AVB-safe vendor LP extent calculation failed")
+    donor_node = extract_function(stage_bytes, "vendor_donor_size")
+    exec(compile(ast.Module(body=[donor_node], type_ignores=[]), "<vendor-donor-test>", "exec"), size_ns)
+    if size_ns["vendor_donor_size"](3 * (1 << 20), 16 * (1 << 20), 2 * (1 << 20), TestDescriptor()) != 14 * (1 << 20):
+        raise SystemExit("Vendor donor did not reclaim only the rounded DLKM shortfall")
+    if size_ns["vendor_donor_size"](3 * (1 << 20), 16 * (1 << 20), 0, TestDescriptor()) != 16 * (1 << 20):
+        raise SystemExit("Vendor was shrunk when DLKM already fit")
     if 'return "overwrite-vendor"' not in stage_bytes.decode("utf-8"):
         raise SystemExit("Universal overwrite no longer stages vendor as an LP donor")
     # Exercise a valid multi-overlay DTBO layout that was previously rejected.
