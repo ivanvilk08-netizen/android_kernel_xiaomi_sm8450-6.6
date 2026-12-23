@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build a fail-closed, adaptive Marble ROM-port ZIP from the audited Full Fix package."""
-# r5.3: use the recovery-compatible EROFS profile; no fragment/dedupe features.
+# r5.4.4: keep recovery-compatible EROFS and move the large runtime off /tmp.
 import argparse
 import ast
 import hashlib
@@ -52,12 +52,10 @@ lp free >/dev/null 2>&1 || fail "Cannot read dynamic partition metadata"'''
     if text.count(old) != 1:
         raise SystemExit("super geometry guard anchor changed")
     text = text.replace(old, new, 1)
-    cleanup_old = '''    if test -n "$storage_stage"; then rm -rf -- "$storage_stage"; fi
-}'''
+    cleanup_old = '''    if test -n "$storage_stage"; then rm -rf -- "$storage_stage"; fi'''
     cleanup_new = '''    if test -n "$storage_stage"; then rm -rf -- "$storage_stage"; fi
     # The 168 MiB portable runtime lives on userdata, not recovery's small /tmp tmpfs.
-    if test -n "${runtime_stage:-}"; then rm -rf -- "$runtime_stage"; fi
-}'''
+    if test -n "${runtime_stage:-}"; then rm -rf -- "$runtime_stage"; fi'''
     if text.count(cleanup_old) != 1:
         raise SystemExit("cleanup anchor changed")
     text = text.replace(cleanup_old, cleanup_new, 1)
