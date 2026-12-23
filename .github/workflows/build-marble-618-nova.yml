@@ -121,6 +121,23 @@ jobs:
           export PATH="/usr/lib/llvm-21/bin:$HOME/.cargo/bin:$PATH"
           export LIBCLANG_PATH="/usr/lib/llvm-21/lib/libclang.so.1"
           export RUST_LIB_SRC="$HOME/.rustup/toolchains/1.93.1-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("configure.sh")
+          s = p.read_text()
+          replacements = [
+              ('export PATH="$work/tools/usr/bin:$PATH"', 'export PATH="$HOME/.cargo/bin:/usr/lib/llvm-21/bin:$PATH"'),
+              ('export LD_LIBRARY_PATH="$work/tools/usr/lib/rust-1.93/lib"', 'export LD_LIBRARY_PATH="$HOME/.rustup/toolchains/1.93.1-x86_64-unknown-linux-gnu/lib"'),
+              ('export LIBCLANG_PATH=/usr/lib/llvm-21/lib/libclang-21.so.1', 'export LIBCLANG_PATH=/usr/lib/llvm-21/lib/libclang.so.1'),
+              ('export RUST_LIB_SRC="$work/tools/usr/src/rustc-1.93.1/library"', 'export RUST_LIB_SRC="$HOME/.rustup/toolchains/1.93.1-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library"'),
+          ]
+          for old, new in replacements:
+              if s.count(old) != 1:
+                  raise SystemExit(f"configure.sh anchor changed: {old}")
+              s = s.replace(old, new, 1)
+          p.write_text(s)
+          PY
+          export LD_LIBRARY_PATH="$HOME/.rustup/toolchains/1.93.1-x86_64-unknown-linux-gnu/lib"
           MARBLE_OOT=diag-clean python3 -u build.py nova
           test -s out/nova/diag-v3.25/Module.symvers
           grep -Eq ' [TtDdBbRr] (ksu_|sukisu)' out/nova/diag-v3.25/System.map

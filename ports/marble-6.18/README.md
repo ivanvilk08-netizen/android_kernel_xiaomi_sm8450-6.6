@@ -72,3 +72,10 @@ source restore, USB host regression, 6.6 carry-over, Image/DTB/DTBO and
 external-module build gates. Its artifact is not flashable and is not mixed
 with Rootless outputs. Recovery, module signing, package/partition checks and
 real-device boot, charging, radio, camera and OTG tests remain mandatory.
+
+
+The 6.6 build lock also references the older `builtin-new` Nova revision
+`5a3ec4145059ed2c4f22c70a16a28a616e104c33`. This 6.18 lane deliberately pins
+the current official `main` source instead (`4d2be920...`); it does not reuse
+the 6.6 Kbuild, SUSFS patch or module artifacts. The exact commit and version
+are recorded in the generated build manifest.
