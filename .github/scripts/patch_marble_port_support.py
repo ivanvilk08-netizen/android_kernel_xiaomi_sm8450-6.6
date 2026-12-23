@@ -172,8 +172,8 @@ def test_stage(data):
     exec(compile(ast.Module(body=[node], type_ignores=[]), "<profile-guard>", "exec"), namespace)
     validate = namespace["validate_profile_source"]
 
-    source_dtbo = struct.pack(">8I", 0xD7B7AB1E, 64, 32, 32, 1, 32, 4096, 0) + b"source-data".ljust(32, b"\\0")
-    target_dtbo = struct.pack(">8I", 0xD7B7AB1E, 64, 32, 32, 1, 32, 4096, 0) + b"target-data".ljust(32, b"\\0")
+    source_dtbo = struct.pack(">8I", 0xD7B7AB1E, 64, 32, 32, 1, 32, 4096, 0) + b"source-data".ljust(32, b"\0")
+    target_dtbo = struct.pack(">8I", 0xD7B7AB1E, 64, 32, 32, 1, 32, 4096, 0) + b"target-data".ljust(32, b"\0")
     target_dtb = b"marble-profile-dtb"
     stock_dtb_hash = hashlib.sha256(b"stock-dtb").hexdigest()
     profile = {
@@ -196,7 +196,7 @@ def test_stage(data):
             dtbo_path.write_bytes(target_dtbo)
             assert validate({"dtbo": dtbo_path}, archive, "profiles/test/",
                             hashlib.sha256(target_dtb).hexdigest())
-            dtbo_path.write_bytes(b"another-valid-port-dtbo".ljust(64, b"\\0"))
+            dtbo_path.write_bytes(b"another-valid-port-dtbo".ljust(64, b"\0"))
             assert not validate({"dtbo": dtbo_path}, archive, "profiles/test/",
                                 hashlib.sha256(b"another-port-dtb").hexdigest())
             assert validate({"dtbo": dtbo_path}, archive, "", "unused") is False
