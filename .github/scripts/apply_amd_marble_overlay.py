@@ -72,7 +72,7 @@ def main():
     s=s.replace(p2,'git -C modules apply --3way --verbose --whitespace=nowarn "$repo/patches/thinlto/drivers.patch"',1)
     checksum='sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"'
     if s.count(checksum)!=1: raise SystemExit("ThinLTO checksum anchor changed")
-    s=s.replace(checksum,checksum+"\\n"+CHECKS,1)
+    s=s.replace(checksum,checksum+"\n"+CHECKS,1)
     p.write_text(s)
     subprocess.run(["bash","-n",str(p)],check=True)
     print("AMD inputs verified; AMD overlay applies to the pinned module base.")
