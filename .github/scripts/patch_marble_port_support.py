@@ -130,7 +130,7 @@ def patch_stage(data):
                         record = inventory.get(rel)
                         current = None if record is None else record.get("sha256")
                         if current == action.get("old") and (record is None or "sha256" in record):
-                            parent = str(pathlib.PurePosixPath(rel).parent)
+                            parent = str(Path(rel).parent)
                             if current is not None or parent in inventory:
                                 continue
                         if current is not None and current == hashlib.sha256(components.read(action["payload"])).hexdigest():
