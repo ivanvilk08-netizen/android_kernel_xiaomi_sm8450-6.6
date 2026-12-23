@@ -52,6 +52,53 @@ lp free >/dev/null 2>&1 || fail "Cannot read dynamic partition metadata"'''
     if text.count(old) != 1:
         raise SystemExit("super geometry guard anchor changed")
     text = text.replace(old, new, 1)
+    cleanup_old = '''    if test -n "$storage_stage"; then rm -rf -- "$storage_stage"; fi
+}'''
+    cleanup_new = '''    if test -n "$storage_stage"; then rm -rf -- "$storage_stage"; fi
+    # The 168 MiB portable runtime lives on userdata, not recovery's small /tmp tmpfs.
+    if test -n "${runtime_stage:-}"; then rm -rf -- "$runtime_stage"; fi
+}'''
+    if text.count(cleanup_old) != 1:
+        raise SystemExit("cleanup anchor changed")
+    text = text.replace(cleanup_old, cleanup_new, 1)
+
+    old_extract = '''    unzip -q "$ZIPFILE" 'runtime/*' 'stage/*' 'notices/*' -d "$WORK" || fail "Cannot extract patch runtime"'''
+    new_extract = r'''    # The bundled AArch64 runtime expands to about 160 MiB. Recovery /tmp is
+    # commonly a small tmpfs, so extract the executable runtime onto userdata.
+    runtime_parent=/data/local/tmp
+    mkdir -p "$runtime_parent" || fail "Cannot prepare executable runtime storage"
+    test -d "$runtime_parent" && test -w "$runtime_parent" ||
+        fail "Executable runtime storage is unavailable: $runtime_parent"
+    runtime_free_kib=$(df -Pk "$runtime_parent" 2>/dev/null | awk 'END {print $4}')
+    case "$runtime_free_kib" in ''|*[!0-9]*) fail "Cannot measure free space for patch runtime";; esac
+    test "$runtime_free_kib" -ge 262144 ||
+        fail "At least 256 MiB free is required in /data/local/tmp for patch runtime"
+    runtime_stage=$(mktemp -d "$runtime_parent/marble-runtime.XXXXXX") ||
+        fail "Cannot create patch runtime directory on userdata"
+    if ! unzip -q "$ZIPFILE" 'runtime/*' -d "$runtime_stage" >"$WORK/runtime-unzip.log" 2>&1; then
+        while IFS= read -r line; do ui "$line"; done <"$WORK/runtime-unzip.log"
+        fail "Cannot extract portable runtime to userdata"
+    fi
+    if ! unzip -q "$ZIPFILE" 'stage/*' -d "$WORK" >"$WORK/stage-unzip.log" 2>&1; then
+        while IFS= read -r line; do ui "$line"; done <"$WORK/stage-unzip.log"
+        fail "Cannot extract staging scripts"
+    fi
+    if ! unzip -q "$ZIPFILE" 'notices/*' -d "$WORK" >"$WORK/notices-unzip.log" 2>&1; then
+        while IFS= read -r line; do ui "$line"; done <"$WORK/notices-unzip.log"
+        fail "Cannot extract notices"
+    fi
+    test -s "$runtime_stage/runtime/bin/marble-python" ||
+        fail "Portable Python runtime is missing after extraction"
+    test -s "$runtime_stage/runtime/bin/mkfs.erofs" ||
+        fail "EROFS runtime is missing after extraction"
+    test -s "$runtime_stage/runtime/lib/ld-linux-aarch64.so.1" ||
+        fail "Portable runtime loader is missing after extraction"
+    ln -s "$runtime_stage/runtime" "$WORK/runtime" ||
+        fail "Cannot link portable runtime into installer workspace"'''
+    if text.count(old_extract) != 1:
+        raise SystemExit("patch runtime extraction anchor changed")
+    text = text.replace(old_extract, new_extract, 1)
+
     marker = "save_backup() {"
     helpers = r'''vendor_original_size=
 vendor_pre_hash=
@@ -686,6 +733,18 @@ def main():
         final_installer = dst.read("install.sh").decode("utf-8")
         if "9663676416" in final_installer or "lp free >/dev/null 2>&1" not in final_installer:
             raise SystemExit("Final installer still pins super geometry or lost LP metadata validation")
+        required_runtime_guards = (
+            "runtime_parent=/data/local/tmp",
+            'test "$runtime_free_kib" -ge 262144',
+            "runtime_stage=$(mktemp -d",
+            'unzip -q "$ZIPFILE" \'runtime/*\' -d "$runtime_stage"',
+            'ln -s "$runtime_stage/runtime" "$WORK/runtime"',
+            'if test -n "${runtime_stage:-}"; then rm -rf -- "$runtime_stage"; fi',
+        )
+        if any(token not in final_installer for token in required_runtime_guards):
+            raise SystemExit("Portable runtime userdata extraction/cleanup guard is incomplete")
+        if 'unzip -q "$ZIPFILE" \'runtime/*\' \'stage/*\' \'notices/*\' -d "$WORK"' in final_installer:
+            raise SystemExit("Portable runtime must not be extracted into recovery /tmp")
         print("UNIVERSAL_ZIP_OK")
         print("Entries:", len(dst.infolist()), "Changed members: install.sh, stage/stage.py, stage/recipes.py")
         print("SHA-256:", sha(output_path.read_bytes()))
