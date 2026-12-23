@@ -179,7 +179,7 @@ def main():
    for name,art in [('nova',nova),('rootless',root)]: results[name]=integrate(source,name,art,module_deps)
    if results['nova'][3]!=results['rootless'][3] or results['nova'][4]!=results['rootless'][4]: raise SystemExit('Nova/Rootless module or dependency sets differ')
    if results['nova'][5]!=results['rootless'][5]: raise SystemExit('Nova/Rootless imported CRC maps differ')
-   profile=json.loads(source.read('profile.json')); profile['developer_actions_run']=int(a.run_id); profile['developer_commit']=AMD_COMMIT; profile['patch_overlay_commit']=a.overlay_commit; profile['module_source_revision']=MODULE_REV; profile['release_revision']='6.6.165-r2-marble-fullfix'
+   profile=json.loads(source.read('profile.json')); profile['developer_actions_run']=int(a.run_id); profile['developer_commit']=AMD_COMMIT; profile['patch_overlay_commit']=a.overlay_commit; profile['module_source_revision']=MODULE_REV; profile['release_revision']='6.6.165-r3-marble-port'
    bind=profile['run50836339879']
    for name,art in [('nova',nova),('rootless',root)]:
     image,comp,layout,_,_,_=results[name]; bind[name]={'cert':sha(art['cert']),'components':sha(comp),'dtb':bind[name]['dtb'],'image':sha(image),'layout':sha(layout)}
@@ -200,10 +200,12 @@ def main():
   if len(fn)!=len(set(fn)): raise SystemExit('Final ZIP has duplicate paths')
   changed=[i.filename for i in original.infolist() if (lambda j:i.CRC!=j.CRC or i.file_size!=j.file_size)(final.getinfo(i.filename))]
   allowed={'kernels/nova','kernels/rootless','payload/nova/components.zip','payload/rootless/components.zip','payload/nova/module-layout.json','payload/rootless/module-layout.json','profile.json','stage/stage.py'}
-  required={'profile.json','payload/nova/components.zip','payload/rootless/components.zip','payload/nova/module-layout.json','payload/rootless/module-layout.json'}
+  required={'profile.json','payload/nova/components.zip','payload/rootless/components.zip','payload/nova/module-layout.json','payload/rootless/module-layout.json','stage/stage.py'}
   if not set(changed)<=allowed or not required<=set(changed): raise SystemExit('Unexpected package changes: '+str(changed))
   for n,h in BASELINE.items():
    if sha(final.read(n))!=h: raise SystemExit('Installer/Recovery regression: '+n)
+  if final.read('stage/stage.py') != stage_bytes: raise SystemExit('Generic Marble-port stage payload mismatch')
+  test_stage(final.read('stage/stage.py'))
   prof=json.loads(final.read('profile.json')); bind=prof['run50836339879']
   for v in ('nova','rootless'):
    if sha(final.read(f'kernels/{v}'))!=bind[v]['image'] or sha(final.read(f'payload/{v}/components.zip'))!=bind[v]['components'] or sha(final.read(f'payload/{v}/module-layout.json'))!=bind[v]['layout']: raise SystemExit(v+' profile binding mismatch')
