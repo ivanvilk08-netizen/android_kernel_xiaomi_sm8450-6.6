@@ -435,7 +435,7 @@ def vendor_donor_size(image_size, current_limit, dlkm_growth, descriptor):
     vendor_new = '''                recipes.fs_stage(components, base, actions, output, "mkfs.erofs", "vendor",
                                  target("vendor"), local_updates=local)
         if mode in ("overwrite-vendor", "full"):
-            if hdr.flags != 3 or not replace_module_sets:
+            if not avb_verification_disabled(hdr.flags) or not replace_module_sets:
                 raise ValueError("Vendor space reclamation requires the verified AVB-disabled module-replacement path")
             vendor_raw = target("vendor").stat().st_size
             vendor_original = limits["vendor"]
