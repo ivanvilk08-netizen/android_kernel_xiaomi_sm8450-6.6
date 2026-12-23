@@ -53,6 +53,30 @@ lp free >/dev/null 2>&1 || fail "Cannot read dynamic partition metadata"'''
     text = text.replace(old, new, 1)
     return text.encode("utf-8")
 
+def patch_recipes(data):
+    actual = sha(data)
+    expected = BASELINE["stage/recipes.py"]
+    if actual != expected:
+        raise SystemExit("Unexpected recipes.py baseline: " + actual)
+    text = data.decode("utf-8")
+    old = '''    args = [mkfs, "--quiet", "--tar=f", ("-zlz4hc,9" if partition == "vendor_dlkm" else "-zlz4hc,level=12"), "-T", "1230768000",
+            "--mkfs-time", "--preserve-mtime", f"--mount-point=/{partition}", output, "/proc/self/fd/0"]'''
+    new = '''    args = [mkfs, "--quiet", "--tar=f", "-zlz4hc,level=12"]
+    if partition == "vendor_dlkm":
+        # Larger EROFS LZ4 physical clusters reduce metadata/extent overhead.
+        # The target 6.6 EROFS reader supports BIG_PCLUSTER; fs_stage mounts
+        # and inventories the finished image before any partition write.
+        args.append("-C65536")
+    args += ["-T", "1230768000", "--mkfs-time", "--preserve-mtime",
+             f"--mount-point=/{partition}", output, "/proc/self/fd/0"]'''
+    if text.count(old) != 1:
+        raise SystemExit("vendor_dlkm EROFS compressor anchor changed")
+    text = text.replace(old, new, 1)
+    compile(text, "stage/recipes.py", "exec")
+    if 'args.append("-C65536")' not in text or '"-zlz4hc,9"' in text:
+        raise SystemExit("vendor_dlkm compression policy regression")
+    return text.encode("utf-8")
+
 def patch_stage(data):
     actual = sha(data)
     if actual != STAGE_SHA256:
@@ -397,6 +421,7 @@ def main():
                 raise SystemExit(f"{variant}: module-layout digest does not match profile binding")
 
         stage_out = patch_stage(src.read("stage/stage.py"))
+        recipes_out = patch_recipes(src.read("stage/recipes.py"))
         installer_out = patch_installer(src.read("install.sh"))
         test_runtime_helpers(stage_out, src)
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -404,6 +429,8 @@ def main():
             for info in src.infolist():
                 if info.filename == "stage/stage.py":
                     blob = stage_out
+                elif info.filename == "stage/recipes.py":
+                    blob = recipes_out
                 elif info.filename == "install.sh":
                     blob = installer_out
                 else:
@@ -419,19 +446,19 @@ def main():
         for info in src.infolist():
             before, after = src.read(info.filename), dst.read(info.filename)
             if before != after:
-                if info.filename not in ("install.sh", "stage/stage.py"):
+                if info.filename not in ("install.sh", "stage/stage.py", "stage/recipes.py"):
                     raise SystemExit(f"Unexpected changed payload: {info.filename}")
                 changed.append(info.filename)
-        if changed != ["install.sh", "stage/stage.py"]:
+        if changed != ["install.sh", "stage/stage.py", "stage/recipes.py"]:
             raise SystemExit(f"Unexpected modified-file set: {changed}")
         for name, expected in BASELINE.items():
-            if name != "install.sh" and sha(dst.read(name)) != expected:
+            if name not in ("install.sh", "stage/recipes.py") and sha(dst.read(name)) != expected:
                 raise SystemExit(f"Final installer/Recovery regression: {name}")
         final_installer = dst.read("install.sh").decode("utf-8")
         if "9663676416" in final_installer or "lp free >/dev/null 2>&1" not in final_installer:
             raise SystemExit("Final installer still pins super geometry or lost LP metadata validation")
         print("UNIVERSAL_ZIP_OK")
-        print("Entries:", len(dst.infolist()), "Only changed member: stage/stage.py")
+        print("Entries:", len(dst.infolist()), "Changed members: install.sh, stage/stage.py, stage/recipes.py")
         print("SHA-256:", sha(output_path.read_bytes()))
         print("Size:", output_path.stat().st_size)
 
