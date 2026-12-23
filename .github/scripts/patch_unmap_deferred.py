@@ -156,6 +156,7 @@ required = (
     "no sysfs holders",
     "no process FD resolves",
     "Deferred unmap is still waiting for active references",
+    "0x20000",
 )
 if any(token not in source for token in required):
     raise SystemExit("Deferred-unmap patch failed its static assertions")
