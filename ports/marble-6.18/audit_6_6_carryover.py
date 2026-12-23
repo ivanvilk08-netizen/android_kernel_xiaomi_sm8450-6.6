@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Guard known marble 6.6 fixes while preparing the AMD 6.18.39 source.
+"""Verify selected Marble 6.6 fixes after their 6.18-specific adaptations.
 
-This is deliberately a verifier, not a blind cherry-pick script: the pinned
-AMD donor already contains these fixes. Re-applying them would duplicate or
-conflict with the 6.18 port's own adaptations.
+USB fixes already exist in the pinned donor. UFS DDR/CGC are adapted by
+apply_6_6_ufs_fixes.py. This script checks the prepared tree, not patch intent.
 """
 from pathlib import Path
 import sys
@@ -66,15 +65,6 @@ require(
     end="static ",
 )
 require(
-    "UFS vdd_hba notifier is guarded for optional regulator",
-    ufs,
-    "if (hba->vreg_info.vdd_hba) {",
-    start="static int ufs_qcom_init",
-    end="static ",
-)
-
-
-require(
     "USB optional wake IRQ does not emit false probe errors",
     usb,
     "platform_get_irq_byname_optional(pdev,",
@@ -118,3 +108,4 @@ require(
 print(f"PASS: {len(checks)}/{len(checks)} known 6.6 carry-over checks")
 for item in checks:
     print(f"  PASS {item}")
+print("  N/A UFS vdd_hba notifier: not present in ACK 6.18 generic driver")
