@@ -223,6 +223,13 @@ resize_vendor() {
     if text.count(marker) != 1:
         raise SystemExit("vendor resize helper insertion point changed")
     text = text.replace(marker, helpers + marker, 1)
+    # Use the same checked unmap path for vendor_dlkm and vendor rollback.
+    text = text.replace(
+        'lp unmap "vendor_dlkm$slot" >&2 || return 1',
+        'unmap_partition_safely vendor_dlkm || return 1')
+    text = text.replace(
+        'if ! lp unmap "vendor_dlkm$slot" >&2; then',
+        'if ! unmap_partition_safely vendor_dlkm; then')
     old_restore = '''        case "$name:$current" in "$name:$oldsize"|"vendor_dlkm:$newsize") ;; *) fail "Restore size mismatch: $name";; esac'''
     new_restore = '''        case "$name:$current" in "$name:$oldsize"|"vendor:$newsize"|"vendor_dlkm:$newsize") ;; *) fail "Restore size mismatch: $name";; esac'''
     if text.count(old_restore) != 1:
@@ -809,6 +816,8 @@ def main():
             raise SystemExit("Safe logical-partition unmap retry/diagnostic guard is incomplete")
         if 'lp unmap "vendor$slot" >&2' in final_installer:
             raise SystemExit("Vendor unmap bypasses the safe diagnostic helper")
+        if 'lp unmap "vendor_dlkm$slot" >&2' in final_installer:
+            raise SystemExit("vendor_dlkm unmap bypasses the safe diagnostic helper")
         print("UNIVERSAL_ZIP_OK")
         print("Entries:", len(dst.infolist()), "Changed members: install.sh, stage/stage.py, stage/recipes.py")
         print("SHA-256:", sha(output_path.read_bytes()))
