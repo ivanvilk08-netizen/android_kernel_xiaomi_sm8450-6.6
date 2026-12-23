@@ -73,6 +73,48 @@ require(
     end="static ",
 )
 
+
+require(
+    "USB optional wake IRQ does not emit false probe errors",
+    usb,
+    "platform_get_irq_byname_optional(pdev,",
+    start="static int dwc3_msm_register_interrupts",
+    end="static ",
+)
+require(
+    "USB VBUS regulator propagates probe defer",
+    usb,
+    "return -EPROBE_DEFER;",
+    start="static int vbus_regulator_get",
+    end="static int dwc3_msm_probe",
+)
+require(
+    "USB UVC composition detection is present",
+    "drivers/usb/dwc3/dwc3-msm-ops.c",
+    "is_uvc_function_active",
+)
+require(
+    "eUSB2 repeater rejects unmatched OF nodes",
+    "drivers/usb/repeater/repeater-i2c-eusb2.c",
+    "if (!match)",
+    start="static int eusb2_repeater_i2c_probe",
+    end="static ",
+)
+require(
+    "eUSB2 auto-resume capability is respected",
+    "drivers/usb/phy/phy-msm-snps-eusb2.c",
+    "!(phy->ur->flags & UR_AUTO_RESUME_SUPPORTED)",
+    start="static int msm_eusb2_phy_set_suspend",
+    end="static ",
+)
+require(
+    "UFS PHY clock-parent failures are logged",
+    "drivers/phy/qualcomm/phy-qcom-ufs.c",
+    "fail rx_sym0_mux_clk",
+    start="void ufs_qcom_phy_set_src_clk_h8_enter",
+    end="void ufs_qcom_phy_set_src_clk_h8_exit",
+)
+
 print(f"PASS: {len(checks)}/{len(checks)} known 6.6 carry-over checks")
 for item in checks:
     print(f"  PASS {item}")
