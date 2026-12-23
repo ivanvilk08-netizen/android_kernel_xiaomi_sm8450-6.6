@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify AMD inputs and rebase its driver overlay on the pinned module update."""
+"""Verify AMD inputs and merge its driver overlay with the pinned module update."""
 import argparse, hashlib, subprocess
 from pathlib import Path
 
@@ -33,7 +33,7 @@ if ! git -C modules merge --no-edit --no-ff -X theirs FETCH_HEAD; then
     printf '%s\n' "$conflicts" >&2
     exit 1
 fi
-test "$(git -C modules rev-parse HEAD^1)" = "65014260f19ab34922f2a3a2069a90fc0191bf95"
+test "$(git -C modules rev-parse HEAD^1^1)" = "65014260f19ab34922f2a3a2069a90fc0191bf95"
 test "$(git -C modules rev-parse HEAD^2)" = "0866e1a75f33a426beab5a0c1a22ffdc227166ae"
 """
 CHECKS=r"""
