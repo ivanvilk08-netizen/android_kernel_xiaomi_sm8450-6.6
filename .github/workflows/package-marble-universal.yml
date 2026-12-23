@@ -1,0 +1,87 @@
+name: Marble Universal ROM Ports Package
+
+on:
+  push:
+    branches:
+      - work/marble-universal-ports-20261223
+    paths:
+      - ".github/scripts/build_universal_package.py"
+      - ".github/workflows/package-marble-universal.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download exact successful Full Fix artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 --connect-timeout 20 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/17653198714/zip" \
+            -o fullfix-artifact.zip
+          unzip -t fullfix-artifact.zip
+          unzip -p fullfix-artifact.zip \
+            'Marble-6.6.165-HyperT-OS4.0.6-Skyward-fullfix.zip' > source.zip
+          echo "bbe2d03796895841f2c9d78d073940e39c062d962c65aee2e3d89385927d2262  source.zip" | sha256sum -c -
+
+      - name: Build adaptive universal-port ZIP and run compatibility tests
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/build_universal_package.py \
+            --source source.zip \
+            --output Marble-6.6.165-Marble-Universal-Ports-Skyward.zip
+          unzip -t Marble-6.6.165-Marble-Universal-Ports-Skyward.zip
+          unzip -p Marble-6.6.165-Marble-Universal-Ports-Skyward.zip install.sh > install-check.sh
+          bash -n install-check.sh
+          unzip -p Marble-6.6.165-Marble-Universal-Ports-Skyward.zip stage/stage.py > stage-check.py
+          python3 -m py_compile stage-check.py
+          sha256sum Marble-6.6.165-Marble-Universal-Ports-Skyward.zip
+
+      - name: Upload universal-port ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Marble-6.6.165-Marble-Universal-Ports-Skyward
+          path: Marble-6.6.165-Marble-Universal-Ports-Skyward.zip
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+      - name: Publish universal-port release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="marble-6.6.165-universal-ports-skyward-r1"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release tag already exists; refusing to overwrite it."
+            exit 1
+          fi
+          cat > release-notes.md <<'EOF'
+          ## Marble 6.6.165 — adaptive ROM-port package
+
+          - Target: POCO F5 / Redmi K60 (marble / marblein only).
+          - Nova (KernelSU/KPM) and Rootless variants.
+          - Exact DTBO/DTB profiles retained for HyperT OS 4.0.6 and HyperOS 2.0.215.
+          - For other ROM ports, the adaptive path validates the Marble DTBO table and panel markers, then preserves the installed DTBO payload and vendor_boot DTB instead of flashing another ROM's board data.
+          - Existing Skyward installer, backup/restore, recovery, partition checks, and write-readback flow are unchanged byte-for-byte.
+          - The installer still requires the supported Marble partition geometry, boot v4 layout, AVB chain and module/vendor compatibility checks. Unsupported layouts are rejected before writes.
+          - Static package and synthetic compatibility tests passed. Device flashing/runtime boot has not been tested.
+          - HyperOS 4.0.8 ports using HyperOS 3.0.2 blobs, HyperOS 4.0.0.24, and Evolution X 12.5 still require validation against their actual boot/vendor_boot/vendor/DTBO images before being marked individually certified.
+          EOF
+          gh release create "$tag" \
+            Marble-6.6.165-Marble-Universal-Ports-Skyward.zip \
+            --title "Marble 6.6.165 Universal ROM Ports Skyward" \
+            --notes-file release-notes.md
