@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Vendor pinned SukiSU-Nova kernel sources into the disposable Marble 6.18 tree."""
+from __future__ import annotations
+import argparse
+from pathlib import Path
+import shutil
+import subprocess
+
+PINNED_COMMIT = "4d2be92086794b33afad813e7e032dab99a97623"
+PINNED_TAG = "v3.0.0"
+
+def fail(message: str) -> None:
+    raise SystemExit(f"ERROR: {message}")
+
+def run(*args: str) -> str:
+    return subprocess.check_output(args, text=True).strip()
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--common", required=True, type=Path)
+    p.add_argument("--sukisu", required=True, type=Path)
+    p.add_argument("--workspace", required=True, type=Path)
+    a = p.parse_args()
+    common, sukisu, workspace = a.common.resolve(strict=True), a.sukisu.resolve(strict=True), a.workspace.resolve(strict=True)
+    source, dest = sukisu / "kernel", common / "drivers/kernelsu"
+    actual = run("git", "-C", str(sukisu), "rev-parse", "HEAD")
+    if actual != PINNED_COMMIT:
+        fail(f"SukiSU pin mismatch: expected {PINNED_COMMIT}, got {actual}")
+    if not (source / "Kconfig").is_file() or not (source / "Kbuild").is_file():
+        fail("SukiSU kernel source tree is incomplete")
+    if dest.exists():
+        fail(f"refusing to overwrite existing {dest}")
+    def ignore(_directory: str, names: list[str]) -> set[str]:
+        excluded = {".git", ".github", ".vscode", ".cache", "out", "compile_commands.json"}
+        return {n for n in names if n in excluded or n.endswith((".o", ".ko", ".mod", ".cmd"))}
+    shutil.copytree(source, dest, ignore=ignore)
+
+    kconfig = common / "drivers/Kconfig"
+    kt = kconfig.read_text()
+    if 'source "drivers/kernelsu/Kconfig"' in kt or "config KSU" in kt:
+        fail("Kconfig already contains a KernelSU integration")
+    if "endmenu" not in kt:
+        fail("drivers/Kconfig has no endmenu")
+    before, after = kt.rsplit("endmenu", 1)
+    kconfig.write_text(before + 'source "drivers/kernelsu/Kconfig"\n\nendmenu' + after)
+
+    makefile = common / "drivers/Makefile"
+    mt = makefile.read_text()
+    if "kernelsu/" in mt or "CONFIG_KSU" in mt:
+        fail("drivers/Makefile already contains a KernelSU integration")
+    makefile.write_text(mt.rstrip() + "\n\n# SukiSU-Nova, pinned for Marble 6.18\nobj-$(CONFIG_KSU) += kernelsu/\n")
+
+    kbuild = dest / "Kbuild"
+    text = kbuild.read_text()
+    start_marker = "REPO_OWNER  = shirkneko"
+    slash = chr(92)
+    end_marker = 'ccflags-y += -DKSU_VERSION_FULL=' + slash + '"$(KSU_VERSION_FULL)' + slash + '"'
+    start, end = text.find(start_marker), text.find(end_marker)
+    if start < 0 or end < start:
+        fail("SukiSU Kbuild version block changed; refusing unsafe rewrite")
+    end = text.find("\n", end)
+    if end < 0:
+        end = len(text)
+    replacement = (
+        "# Hermetic Marble build: version comes from the checked-out SukiSU commit.\n"
+        "KSU_SOURCE_DIR ?= $(MDIR)\n"
+        'KSU_SOURCE_SHA := $(shell git -C "$(KSU_SOURCE_DIR)" rev-parse --short=8 HEAD 2>/dev/null)\n'
+        'KSU_SOURCE_COUNT := $(shell git -C "$(KSU_SOURCE_DIR)" rev-list --count HEAD 2>/dev/null)\n'
+        "KSU_VERSION := $(if $(strip $(KSU_SOURCE_COUNT)),$(shell expr 30000 + $(KSU_SOURCE_COUNT) + 996),30000)\n"
+        "KSU_VERSION_FULL := v3.0.0-$(if $(KSU_SOURCE_SHA),$(KSU_SOURCE_SHA),unknown)@main\n"
+        "ccflags-y += -DKSU_VERSION=$(KSU_VERSION)\n"
+        "ccflags-y += -DKSU_VERSION_FULL=" + slash + '"$(KSU_VERSION_FULL)' + slash + '"'
+    )
+    kbuild.write_text(text[:start] + replacement + text[end:])
+
+    build_py = workspace / "build.py"
+    bt = build_py.read_text()
+    old = "if v != 'rootless': raise SystemExit('rootless only')"
+    if bt.count(old) != 1:
+        fail("workspace/build.py variant guard changed")
+    build_py.write_text(bt.replace(old, "if v not in ('rootless', 'nova'): raise SystemExit('rootless or nova only')", 1))
+
+    for item in ("core/init.c", "extension/kpm/kpm.c", "extension/susfs_extension.c",
+                 "include/uapi/ksu.h", "preinit/runner/runner.c"):
+        if not (dest / item).is_file():
+            fail(f"pinned SukiSU source missing {item}")
+    (workspace / "SUKISU-NOVA-SOURCE.txt").write_text(
+        f"repository=https://github.com/SukiSU-Nova/SukiSU-Nova\ntag={PINNED_TAG}\n"
+        f"commit={PINNED_COMMIT}\nkernel_source=kernel/\n"
+        "version_scheme=30000 + git rev-list --count HEAD + 996\n"
+        f"build_version_full=v3.0.0-{actual[:8]}@main\nnetwork_version_lookup=disabled\n"
+    )
+    print(f"PASS: SukiSU-Nova {PINNED_TAG} pinned at {actual}")
+    print("PASS: Kconfig/Makefile wired once; network version lookup removed")
+    print("PASS: separate rootless/nova output variants")
+
+if __name__ == "__main__":
+    main()

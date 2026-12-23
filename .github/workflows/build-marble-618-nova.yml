@@ -1,0 +1,159 @@
+name: Marble 6.18.39 SukiSU-Nova build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [work/marble-6.18-port-20261224]
+    paths:
+      - ".github/workflows/build-marble-618-nova.yml"
+      - "ports/marble-6.18/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marble-618-nova
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      TZ: UTC
+      LC_ALL: C
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned AMD 6.18 source
+        uses: actions/checkout@v4
+        with:
+          repository: AMD178B/Marble-6.18-Porting
+          ref: e72c0d597ffdaee6a051e03cc304045e207c0281
+          path: amd-618
+          persist-credentials: false
+
+      - name: Checkout pinned SukiSU-Nova source and full version history
+        uses: actions/checkout@v4
+        with:
+          repository: SukiSU-Nova/SukiSU-Nova
+          ref: 4d2be92086794b33afad813e7e032dab99a97623
+          fetch-depth: 0
+          path: sukisu
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wget gnupg
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cmake flex g++ gcc-aarch64-linux-gnu \
+            git kmod libdw-dev libelf-dev liblz4-dev lz4 libncurses-dev libssl-dev \
+            libzstd-dev lld-21 llvm-21 clang-21 libclang-21-dev pahole python3 qemu-user-static \
+            rsync zlib1g-dev zstd
+          rustup toolchain install 1.93.1 --profile minimal
+          rustup default 1.93.1
+          rustup component add rust-src --toolchain 1.93.1
+          rustc --version
+          clang-21 --version
+
+      - name: Verify and materialize pinned 6.18 source
+        working-directory: amd-618
+        run: |
+          set -euxo pipefail
+          sha256sum -c SHA256SUMS
+          python3 prepare.py "$RUNNER_TEMP/marble-src"
+          python3 "$GITHUB_WORKSPACE/ports/marble-6.18/audit_6_6_carryover.py" "$RUNNER_TEMP/marble-src/common"
+          python3 "$GITHUB_WORKSPACE/ports/marble-6.18/apply_6_6_ufs_fixes.py" "$RUNNER_TEMP/marble-src/common" "$RUNNER_TEMP/marble-src/devicetrees"
+          python3 "$GITHUB_WORKSPACE/ports/marble-6.18/apply_6_6_safety.py" "$RUNNER_TEMP/marble-src/common"
+          python3 tests/test-u.py
+          C="$RUNNER_TEMP/marble-src/common" X="$(mktemp -d)" python3 tests/test-v325.py
+
+      - name: Integrate pinned SukiSU-Nova
+        run: |
+          set -euxo pipefail
+          python3 -m py_compile ports/marble-6.18/integrate_sukisu.py
+          python3 ports/marble-6.18/integrate_sukisu.py \
+            --common "$RUNNER_TEMP/marble-src/common" \
+            --sukisu "$GITHUB_WORKSPACE/sukisu" \
+            --workspace "$RUNNER_TEMP/marble-src"
+          test -s "$RUNNER_TEMP/marble-src/common/drivers/kernelsu/Kbuild"
+          grep -q 'source "drivers/kernelsu/Kconfig"' "$RUNNER_TEMP/marble-src/common/drivers/Kconfig"
+          grep -q 'obj-$(CONFIG_KSU) += kernelsu/' "$RUNNER_TEMP/marble-src/common/drivers/Makefile"
+
+      - name: Configure Nova built-in and build kernel / device trees
+        env:
+          KSU_SOURCE_DIR: ${{ github.workspace }}/sukisu
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/marble-src"
+          export PATH="/usr/lib/llvm-21/bin:$HOME/.cargo/bin:$PATH"
+          export LIBCLANG_PATH="/usr/lib/llvm-21/lib/libclang.so.1"
+          export RUST_LIB_SRC="$HOME/.rustup/toolchains/1.93.1-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library"
+          o="$PWD/out/nova/diag-v3.25"
+          mkdir -p "$o"
+          cp diag-v3.25.config "$o/.config"
+          common/scripts/kconfig/merge_config.sh -m -O "$o" "$o/.config" "$GITHUB_WORKSPACE/ports/marble-6.18/nova.fragment"
+          make -C common O="$o" ARCH=arm64 LLVM=1 olddefconfig
+          grep -qx CONFIG_ARM64_4K_PAGES=y "$o/.config"
+          grep -qx CONFIG_MODULES=y "$o/.config"
+          grep -qx CONFIG_KSU=y "$o/.config"
+          grep -qx CONFIG_KPM=y "$o/.config"
+          grep -qx CONFIG_KALLSYMS=y "$o/.config"
+          grep -qx CONFIG_KALLSYMS_ALL=y "$o/.config"
+          make -C common O="$o" ARCH=arm64 LLVM=1 -j"$(nproc)" Image vmlinux marble/ukee.dtb marble/marble-sm7475-pm8008-diag.dtbo
+          test -s "$o/arch/arm64/boot/Image"
+          test -s "$o/vmlinux"
+          test -s "$o/System.map"
+
+      - name: Build all external driver batches against Nova Module.symvers
+        env:
+          KSU_SOURCE_DIR: ${{ github.workspace }}/sukisu
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/marble-src"
+          export PATH="/usr/lib/llvm-21/bin:$HOME/.cargo/bin:$PATH"
+          export LIBCLANG_PATH="/usr/lib/llvm-21/lib/libclang.so.1"
+          export RUST_LIB_SRC="$HOME/.rustup/toolchains/1.93.1-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library"
+          MARBLE_OOT=diag-clean python3 -u build.py nova
+          test -s out/nova/diag-v3.25/Module.symvers
+          grep -Eq ' [TtDdBbRr] (ksu_|sukisu)' out/nova/diag-v3.25/System.map
+          module_count="$(find out/nova/diag-v3.25 -name '*.ko' -type f | wc -l)"
+          test "$module_count" -gt 0
+          krel="$(make -s -C common O="$PWD/out/nova/diag-v3.25" ARCH=arm64 LLVM=1 kernelrelease)"
+          test -n "$krel"
+          find out/nova/diag-v3.25 -name '*.ko' -type f -print0 | while IFS= read -r -d '' module; do
+            vermagic="$(modinfo -F vermagic "$module" | awk '{print $1}')"
+            test "$vermagic" = "$krel" || { echo "vermagic mismatch: $module ($vermagic != $krel)"; exit 1; }
+          done
+
+      - name: Collect diagnostic outputs (not flashable)
+        if: always()
+        run: |
+          set +e
+          root="$RUNNER_TEMP/marble-src/out/nova/diag-v3.25"
+          dest="$GITHUB_WORKSPACE/.artifacts/marble-618-nova-artifacts"
+          mkdir -p "$dest"
+          cp "$root/.config" "$root/Module.symvers" "$root/System.map" "$root/vmlinux" "$dest/" 2>/dev/null
+          cp "$root/arch/arm64/boot/Image" "$dest/" 2>/dev/null
+          find "$root" -type f \( -name '*.dtb' -o -name '*.dtbo' \) -print0 | tar --null -T - -I 'zstd -3' -cf "$dest/device-trees.tar.zst"
+          find "$root" -name '*.ko' -print0 | tar --null -T - -I 'zstd -3' -cf "$dest/modules.tar.zst"
+          find "$RUNNER_TEMP/marble-src/logs" -type f -print0 | tar --null -T - -I 'zstd -3' -cf "$dest/build-logs.tar.zst" 2>/dev/null
+          cp "$RUNNER_TEMP/marble-src/SUKISU-NOVA-SOURCE.txt" "$dest/" 2>/dev/null
+          echo "Diagnostic artifact only. Not a flashable ZIP." > "$dest/NOT_FLASHABLE.txt"
+          find "$dest" -type f -print0 | sort -z | xargs -0 sha256sum > "$dest/SHA256SUMS"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: marble-618-nova-diagnostic
+          path: .artifacts/marble-618-nova-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 0

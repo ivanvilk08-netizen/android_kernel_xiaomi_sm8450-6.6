@@ -52,3 +52,23 @@ CI host regression also installs the ARM64 cross libc development headers; the t
 ## Applied 6.6 UFS carry-over
 
 `apply_6_6_ufs_fixes.py` validates the Marble/Cape `disable-cgc` DT property, the DDR interconnect average-bandwidth vote, and the UFS CGC mask policy against the prepared ACK 6.18 source. It only changes a path when the reviewed old form is present; already-correct 6.18 code is left intact. The 6.6 `vdd_hba` notifier guard is explicitly not copied because this ACK 6.18 UFS implementation has no matching notifier callback.
+
+
+## Pinned SukiSU-Nova build lane
+
+The separate Nova lane vendors the official SukiSU-Nova kernel subtree at
+`4d2be92086794b33afad813e7e032dab99a97623` (v3.0.0 line) into the disposable
+ACK 6.18 tree. It wires Kconfig and Makefile once, enables built-in KSU/KPM,
+and pins the kernel-side version string to the checked-out Git revision rather
+than querying a moving release API during compilation.
+
+This does **not** yet apply the independent 6.18 SUSFS backport. The SUSFS
+extension sources shipped by Nova are not proof that the underlying ACK hooks
+and mount-ID semantics have been patched. SUSFS remains disabled until its
+kernel patchset is rebased and audited separately.
+
+The Nova workflow is a compile/diagnostic lane only. It must pass the same
+source restore, USB host regression, 6.6 carry-over, Image/DTB/DTBO and
+external-module build gates. Its artifact is not flashable and is not mixed
+with Rootless outputs. Recovery, module signing, package/partition checks and
+real-device boot, charging, radio, camera and OTG tests remain mandatory.
