@@ -48,3 +48,7 @@ No flashable installer until Image + DTB/DTBO + every external module share one 
 The CI audit separately checks the AMD source for the 6.6 USB role/VBUS and UFS fixes. Those are verified in place rather than duplicated.
 
 CI host regression also installs the ARM64 cross libc development headers; the test suite runs both native and statically linked AArch64 controller checks before any kernel build.
+
+## Applied 6.6 UFS carry-over
+
+`apply_6_6_ufs_fixes.py` validates the Marble/Cape `disable-cgc` DT property, the DDR interconnect average-bandwidth vote, and the UFS CGC mask policy against the prepared ACK 6.18 source. It only changes a path when the reviewed old form is present; already-correct 6.18 code is left intact. The 6.6 `vdd_hba` notifier guard is explicitly not copied because this ACK 6.18 UFS implementation has no matching notifier callback.
