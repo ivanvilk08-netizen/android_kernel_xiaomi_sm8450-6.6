@@ -21,19 +21,16 @@ MERGE=r"""
 git -C modules config user.name "Marble CI"
 git -C modules config user.email "marble-ci@users.noreply.github.com"
 test "$(git -C modules rev-parse HEAD)" = "65014260f19ab34922f2a3a2069a90fc0191bf95"
-# Commit the audited AMD overlay before merging; Git refuses to merge over a dirty worktree.
-git -C modules add -A
-git -C modules -c user.name="Marble CI" -c user.email="marble-ci@users.noreply.github.com" commit -m "Apply audited AMD driver overlay"
 git -C modules fetch --depth=26 --no-tags "https://github.com/tgiraud2007/android_kernel_xiaomi_sm8450-modules-6.6.git" "0866e1a75f33a426beab5a0c1a22ffdc227166ae"
 test "$(git -C modules merge-base HEAD FETCH_HEAD)" = "65014260f19ab34922f2a3a2069a90fc0191bf95"
-if ! git -C modules merge --no-edit --no-ff -X theirs FETCH_HEAD; then
+if ! git -C modules merge --no-edit --no-ff FETCH_HEAD; then
     conflicts="$(git -C modules diff --name-only --diff-filter=U || true)"
     if git -C modules rev-parse -q --verify MERGE_HEAD >/dev/null; then git -C modules merge --abort; fi
     echo "Upstream module merge conflict:" >&2
     printf '%s\n' "$conflicts" >&2
     exit 1
 fi
-test "$(git -C modules rev-parse HEAD^1^1)" = "65014260f19ab34922f2a3a2069a90fc0191bf95"
+test "$(git -C modules rev-parse HEAD^1)" = "65014260f19ab34922f2a3a2069a90fc0191bf95"
 test "$(git -C modules rev-parse HEAD^2)" = "0866e1a75f33a426beab5a0c1a22ffdc227166ae"
 """
 CHECKS=r"""
@@ -89,9 +86,9 @@ def main():
     if s.count(p1)!=1 or s.count(p2)!=1: raise SystemExit("AMD driver patch anchors changed")
     s=s.replace(p1,'git -C modules apply --3way "$repo/patches/drivers/0001-0002-group-e.mbox"',1)
     s=s.replace(p2,'git -C modules apply --3way --verbose --whitespace=nowarn "$repo/patches/thinlto/drivers.patch"',1)
-    merge_anchor='git -C modules apply --3way --verbose --whitespace=nowarn "$repo/patches/thinlto/drivers.patch"'
-    if s.count(merge_anchor)!=1: raise SystemExit("Post-patch merge anchor changed")
-    s=s.replace(merge_anchor,merge_anchor+MERGE,1)
+    merge_anchor='git -C modules apply --3way "$repo/patches/drivers/0001-0002-group-e.mbox"'
+    if s.count(merge_anchor)!=1: raise SystemExit("Pre-overlay merge anchor changed")
+    s=s.replace(merge_anchor,MERGE+merge_anchor,1)
     checksum='sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"'
     if s.count(checksum)!=1: raise SystemExit("ThinLTO checksum anchor changed")
     filtered=r'''awk '!($2 ~ /^modules\/qcom\/opensource\/display-drivers\/msm\/dsi\/(dsi_defs.h|dsi_display.c|dsi_drm.c|dsi_panel.c|dsi_panel_mi.c|dsi_panel_mi.h)$/ || $2 ~ /^modules\/qcom\/opensource\/display-drivers\/msm\/sde\/(sde_connector.c|sde_encoder.c|sde_kms.c)$/ || $2 == "modules/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_gesture.c")' "$repo/config/thinlto-sources.sha256" > "$RUNNER_TEMP/thinlto-sources-verified.sha256"
