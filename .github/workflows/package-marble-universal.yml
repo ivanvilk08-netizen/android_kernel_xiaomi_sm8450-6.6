@@ -124,13 +124,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="marble-6.6.165-universal-ports-skyward-r5.4.5-vendor-unmap-fix"
+          tag="marble-6.6.165-universal-ports-skyward-r5.4.5.1-vendor-unmap-fix"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release tag already exists; refusing to overwrite it."
             exit 1
           fi
           cat > release-notes.md <<'EOF'
-          ## Marble 6.6.165 — adaptive ROM-port package (r5.4.5)
+          ## Marble 6.6.165 — adaptive ROM-port package (r5.4.5.1)
 
           - Target: POCO F5 / Redmi K60 (marble / marblein only).
           - Nova (KernelSU/KPM) and Rootless variants.
@@ -147,5 +147,5 @@ jobs:
           EOF
           gh release create "$tag" \
             Marble-6.6.165-Marble-Universal-Ports-Skyward.zip \
-            --title "Marble 6.6.165 Universal ROM Ports Skyward r5.4.5 vendor unmap fix" \
+            --title "Marble 6.6.165 Universal ROM Ports Skyward r5.4.5.1 vendor unmap fix" \
             --notes-file release-notes.md
