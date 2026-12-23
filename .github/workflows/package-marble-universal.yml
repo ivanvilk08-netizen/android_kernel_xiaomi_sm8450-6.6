@@ -105,25 +105,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="marble-6.6.165-universal-ports-skyward-r5.3-classic-erofs-fit"
+          tag="marble-6.6.165-universal-ports-skyward-r5.4-adaptive-dlkm-fit"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release tag already exists; refusing to overwrite it."
             exit 1
           fi
           cat > release-notes.md <<'EOF'
-          ## Marble 6.6.165 — adaptive ROM-port package (r5.3 classic EROFS profile)
+          ## Marble 6.6.165 — adaptive ROM-port package (r5.4)
 
           - Target: POCO F5 / Redmi K60 (marble / marblein only).
           - Nova (KernelSU/KPM) and Rootless variants.
           - Exact DTBO/DTB profiles retained for HyperT OS 4.0.6 and HyperOS 2.0.215.
           - For other ROM ports, the installer uses the embedded, SHA-256-pinned known-good Marble DTBO from the Full Fix release and preserves the installed vendor_boot DTB.
           - Existing Skyward installer, backup/restore, recovery, partition checks, and write-readback flow are unchanged byte-for-byte.
-          - `vendor_dlkm` is rebuilt with the recovery-compatible EROFS profile used by r4: LZ4HC level 12 and 64 KiB physical clusters, without optional fragments or deduplication features. CI mounts and inventories a synthetic image with the same flags; the installer also mounts and fully inventories the real image before any partition write. If it exceeds available partition capacity, verified backup/restore and no-write-on-resize-failure safeguards remain active.\n          - AVB verification-disabled ports (top-level vbmeta flag 0x2 or 0x3) are handled according to libavb semantics: descriptors are not treated as active constraints, and the installed vbmeta is preserved byte-for-byte after independent staging checks.
+          - `vendor_dlkm` is rebuilt with the recovery-compatible EROFS profile used by r4: LZ4HC level 12 and 64 KiB physical clusters, without optional fragments or deduplication features. CI mounts and inventories a synthetic image with the same flags; the installer also mounts and fully inventories the real image before any partition write.
+          - On migrated overwrite ports, the complete installed `vendor` filesystem is reconstructed and verified, then its minimum AVB hash-footer size is calculated on 1 MiB LP extents. The verified space is reclaimed from `vendor` before growing `vendor_dlkm`; if growth fails, the installer restores the original vendor size and bytes from the verified backup before aborting. Restore ZIPs now reverse both logical-partition size changes in the safe order.\n          - AVB verification-disabled ports (top-level vbmeta flag 0x2 or 0x3) are handled according to libavb semantics: descriptors are not treated as active constraints, and the installed vbmeta is preserved byte-for-byte after independent staging checks.
           - AVB-enabled ports retain strict descriptor, chain, image-size, and module/vendor compatibility checks. Unsupported layouts are rejected before writes.
           - Archive integrity, embedded DTBO structure, AVB policy regression tests and installer syntax checks passed. Device flashing/runtime boot has not been tested. HyperOS 3.0.318.0 still requires on-device validation.
           - HyperOS 4.0.8 ports using HyperOS 3.0.2 blobs, HyperOS 4.0.0.24, and Evolution X 12.5 still require validation against their actual boot/vendor_boot/vendor/DTBO images before being marked individually certified.
           EOF
           gh release create "$tag" \
             Marble-6.6.165-Marble-Universal-Ports-Skyward.zip \
-            --title "Marble 6.6.165 Universal ROM Ports Skyward r5.3 classic EROFS fit" \
+            --title "Marble 6.6.165 Universal ROM Ports Skyward r5.4 classic EROFS fit" \
             --notes-file release-notes.md
