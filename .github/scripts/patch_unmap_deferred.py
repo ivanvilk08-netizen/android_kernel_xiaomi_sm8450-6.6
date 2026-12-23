@@ -70,14 +70,34 @@ try_deferred_unmap() {
         ui "Deferred unmap unavailable: cannot read device-mapper name"
         return 1
     }
-    if ! command -v dmsetup >/dev/null 2>&1; then
-        ui "Deferred unmap unavailable: dmsetup is not present"
-        return 1
-    fi
     ui "Trying non-forced deferred removal for $dm_name (mapping remains until all users close it)"
-    if ! dmsetup remove --deferred "$dm_name" >"$WORK/$name-deferred-unmap.log" 2>&1; then
-        while IFS= read -r line; do ui "dmsetup deferred: $line"; done <"$WORK/$name-deferred-unmap.log"
-        return 1
+    if command -v dmsetup >/dev/null 2>&1; then
+        if ! dmsetup remove --deferred "$dm_name" >"$WORK/$name-deferred-unmap.log" 2>&1; then
+            while IFS= read -r line; do ui "dmsetup deferred: $line"; done <"$WORK/$name-deferred-unmap.log"
+            return 1
+        fi
+    else
+        # Recovery builds often omit dmsetup. Use the kernel device-mapper
+        # ioctl directly; DM_DEFERRED_REMOVE is explicitly non-forcing.
+        cat >"$WORK/dm-deferred-remove.py" <<'PY_DM_REMOVE'
+import fcntl, os, struct, sys
+name = sys.argv[1].encode("ascii")
+if not name or len(name) >= 128:
+    raise SystemExit("invalid device-mapper name")
+fd = os.open("/dev/device-mapper", os.O_RDWR | getattr(os, "O_CLOEXEC", 0))
+buf = bytearray(312)
+struct.pack_into("<IIIIIIiIIIQ", buf, 0,
+                 4, 0, 0, 312, 0, 0, 0, 0x20000, 0, 0, 0)
+buf[48:48 + len(name)] = name
+fcntl.ioctl(fd, 0xC138FD04, buf, True)  # DM_DEV_REMOVE | DM_DEFERRED_REMOVE
+os.close(fd)
+print("Kernel accepted DM_DEFERRED_REMOVE for", name.decode("ascii"))
+PY_DM_REMOVE
+        if ! "$WORK/runtime/bin/marble-python" "$WORK/dm-deferred-remove.py" "$dm_name" >"$WORK/$name-deferred-unmap.log" 2>&1; then
+            while IFS= read -r line; do ui "kernel deferred: $line"; done <"$WORK/$name-deferred-unmap.log"
+            return 1
+        fi
+        while IFS= read -r line; do ui "kernel deferred: $line"; done <"$WORK/$name-deferred-unmap.log"
     fi
     wait=1
     while test "$wait" -le 10; do
