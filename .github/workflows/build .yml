@@ -3,6 +3,7 @@ on: [push, workflow_dispatch]
 
 jobs:
   build:
+    if: github.ref != 'refs/heads/work/marble-6.18-port-20261224'
     runs-on: ubuntu-latest
     steps:
     - name: Checkout Kernel
