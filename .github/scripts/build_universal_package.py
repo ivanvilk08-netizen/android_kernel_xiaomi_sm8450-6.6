@@ -148,30 +148,6 @@ def prepare_dtbo_payload(source, archive, prefix, config, profile, old_desc, hdr
 
 
 '''
-    """Use an exact ROM profile or retain the installed DTBO payload."""
-    if not prefix:
-        descriptor = only_hash(old_desc, "dtbo")
-        if hdr.flags != 3:
-            guard_old_image(source["dtbo"], descriptor)
-        if not 0 < descriptor.image_size <= limits["dtbo"]:
-            raise ValueError("Invalid installed DTBO AVB image size")
-        with source["dtbo"].open("rb") as stream:
-            payload = stream.read(descriptor.image_size)
-        if len(payload) != descriptor.image_size:
-            raise ValueError("Installed DTBO payload is truncated")
-        output.write_bytes(payload)
-        print("Generic Marble port: preserving installed DTBO and vendor_boot DTB.", flush=True)
-        return
-
-    member = prefix + "dtbo"
-    copy_member(archive, member, output)
-    if hashlib.sha256(output.read_bytes()).hexdigest() != config["dtbo_files"][member]:
-        raise ValueError("DTBO digest mismatch")
-    if hashlib.sha256(output.read_bytes()).hexdigest() != profile["trees"]["dtbo"]:
-        raise ValueError("Corrupt profile DTBO")
-
-
-'''
     if text.count(helper_anchor) != 1:
         raise SystemExit("stage helper insertion point changed")
     text = text.replace(helper_anchor, helper_code + helper_anchor, 1)
