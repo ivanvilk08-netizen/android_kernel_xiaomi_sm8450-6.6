@@ -40,3 +40,9 @@ Those 6.6 SUSFS hunks are not assumed compatible with ACK 6.18. Nova must be reb
 ## Release gate
 
 No flashable installer until Image + DTB/DTBO + every external module share one build identity; Module.symvers/CRC and dependency closure pass; firmware and load order are audited; Recovery uses only matching 6.18 modules; boot/Recovery rollback is preserved; package checks codename, slot, partition sizes and AVB state. USB OTG is not accepted on Kconfig presence alone: host enumeration, mass storage, gadget EP0, FunctionFS and stable ADB/MTP must be tested separately.
+
+## Applied 6.6 safety carry-over
+
+`apply_6_6_safety.py` rebases the reviewed `824beb1c94` QTI charger input fixes onto the AMD 6.18 patch result. The AMD 6.18 power patch had reverted three defensive paths in `qti_battery_charger_xiaomi.c`: wireless debug payload bounds, digest input length/zero-count handling, and VDM string parsing. The script uses exact anchors and fails closed on source drift. It does not change charger policy, MI_WIRELESS configuration, or the initial display blank state.
+
+The CI audit separately checks the AMD source for the 6.6 USB role/VBUS and UFS fixes. Those are verified in place rather than duplicated.
