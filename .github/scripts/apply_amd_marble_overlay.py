@@ -34,7 +34,7 @@ grep -q 'xiaomi_touch_notify_double_tap' modules/qcom/opensource/touch-drivers/g
 grep -q 'export CONFIG_SND_SOC_WSA881X=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
 grep -q 'export CONFIG_SND_SOC_WCD937X=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
 grep -q 'export CONFIG_SND_SOC_CS35L43=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
-grep -q 'athdiag_procfs_init(void *scn);' modules/qcom/opensource/wlan/qca-wifi-host-cmn/hif/src/ath_procfs.c
+grep -q 'ath_procfs_diag_read_legacy' modules/qcom/opensource/wlan/qca-wifi-host-cmn/hif/src/ath_procfs.c
 
 # The 25-commit seventeen update is merged on top of AMD's reviewed patchset.
 # A real three-way merge is required: never overwrite the AMD fixes with a raw copy.
@@ -93,7 +93,7 @@ def main():
     if script.count(trace_anchor) != 1:
         raise SystemExit("Source script strict-mode anchor changed")
     script = script.replace(trace_anchor, trace_anchor + "set -x\n", 1)
-    checksum_line = 'sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"'
+    checksum_line = 'sha256sum -c "$repo/config/thinlto-sources.sha256"'
     if script.count(checksum_line) != 1:
         raise SystemExit("ThinLTO source checksum command changed")
     script = script.replace(checksum_line, 'sha256sum -c "$repo/config/thinlto-sources.sha256"', 1)
