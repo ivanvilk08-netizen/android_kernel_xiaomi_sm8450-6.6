@@ -22,6 +22,28 @@ def main():
             n = i.filename.lower()
             if any(k in n for k in ("runtime", "patch", "busybox", "zipstore", "marble-tool")):
                 print(f"  {i.file_size:>10} {i.CRC:08x} {i.filename}")
+        runtime_bytes = sum(i.file_size for i in infos if i.filename.startswith("runtime/"))
+        print(f"RUNTIME_TOTAL_BYTES={runtime_bytes}")
+        for i in infos:
+            if i.filename == "install.sh":
+                lines = z.read(i).decode("utf-8", "replace").splitlines()
+                print("\\nINSTALLER_ENVIRONMENT_AND_EXTRACTOR:")
+                for n, line in enumerate(lines, 1):
+                    if any(k in line.lower() for k in ("work=", "mktemp", "zipfile", "zipstore", "unzip", "tmpdir", "runtime")):
+                        print(f"{n:5}: {line[:400]}")
+            if i.filename == "tools/zipstore":
+                import tempfile, subprocess
+                with tempfile.NamedTemporaryFile() as tmp:
+                    tmp.write(z.read(i)); tmp.flush()
+                    for cmd in (["file", tmp.name], ["strings", tmp.name]):
+                        try:
+                            result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+                            output = result.stdout.splitlines()
+                            print(f"\\nZIPSTORE_{cmd[0].upper()}_OUTPUT:")
+                            for line in output[:100]:
+                                print(line[:300])
+                        except Exception as e:
+                            print(f"ZIPSTORE_INSPECT_ERROR={e}")
         matches = 0
         for i in infos:
             if i.is_dir() or not i.filename.lower().endswith(TEXT_SUFFIXES) or i.file_size > 2_000_000:
