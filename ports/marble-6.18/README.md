@@ -46,3 +46,5 @@ No flashable installer until Image + DTB/DTBO + every external module share one 
 `apply_6_6_safety.py` rebases the reviewed `824beb1c94` QTI charger input fixes onto the AMD 6.18 patch result. The AMD 6.18 power patch had reverted three defensive paths in `qti_battery_charger_xiaomi.c`: wireless debug payload bounds, digest input length/zero-count handling, and VDM string parsing. The script uses exact anchors and fails closed on source drift. It does not change charger policy, MI_WIRELESS configuration, or the initial display blank state.
 
 The CI audit separately checks the AMD source for the 6.6 USB role/VBUS and UFS fixes. Those are verified in place rather than duplicated.
+
+CI host regression also installs the ARM64 cross libc development headers; the test suite runs both native and statically linked AArch64 controller checks before any kernel build.
