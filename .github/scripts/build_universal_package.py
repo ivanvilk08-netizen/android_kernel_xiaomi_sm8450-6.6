@@ -266,7 +266,7 @@ def test_runtime_helpers(stage_bytes, source_zip):
     exec(compile(ast.Module(body=cfuncs, type_ignores=[]), "<compat-test>", "exec"), cns)
 
     def fdt_blob():
-        payload = b"36_02_0a 36_0d_0b".ljust(24, b"\\0")
+        payload = b"36_02_0a 36_0d_0b".ljust(24, b"\0")
         return struct.pack(">10I", 0xD00DFEED, 64, 40, 48, 0, 17, 16, 0, 0, 0) + payload
 
     blobs = [fdt_blob(), fdt_blob(), fdt_blob()]
@@ -303,7 +303,7 @@ def test_runtime_helpers(stage_bytes, source_zip):
         struct.pack_into("<I", boot, 40, 4)
         (root / "boot").write_bytes(boot)
         dtb = fdt_blob() + fdt_blob()
-        (root / "vendor_boot").write_bytes(b"\\0" * len(dtb))
+        (root / "vendor_boot").write_bytes(b"\0" * len(dtb))
         (root / "dtbo").write_bytes(table)
         result = detect_ns["detect"](
             {"boot": root / "boot", "vendor_boot": root / "vendor_boot", "dtbo": root / "dtbo"},
