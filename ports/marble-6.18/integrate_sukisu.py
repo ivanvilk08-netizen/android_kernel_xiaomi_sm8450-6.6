@@ -98,6 +98,29 @@ def main() -> None:
     if "RELEASE_API_BASE" in rewritten or "CURL_BIN" in rewritten:
         fail("network-based SukiSU release lookup remains in hermetic Kbuild")
 
+    # The AMD recipe is rootless-only by default. Keep the variant isolated,
+    # preserve the Nova .config across module batches, and retain the rootless guard.
+    build_py = workspace / "build.py"
+    build_text = build_py.read_text()
+    old_variant_guard = "if v != 'rootless': raise SystemExit('rootless only')"
+    if build_text.count(old_variant_guard) != 1:
+        fail("workspace/build.py variant guard changed")
+    if "MARBLE_VARIANT=v" not in build_text or "replace('marble_rootless_defconfig','olddefconfig')" not in build_text:
+        fail("workspace/build.py no longer propagates variant or preserves .config")
+    build_py.write_text(build_text.replace(
+        old_variant_guard,
+        "if v not in ('rootless', 'nova'): raise SystemExit('rootless or nova only')",
+        1,
+    ))
+
+    batch_c = workspace / "batch-c.sh"
+    batch_c_text = batch_c.read_text()
+    old_guard = 'if grep -q "^CONFIG_KSU=" "$o/.config"; then exit 1; fi'
+    new_guard = 'if [[ "$MARBLE_VARIANT" != nova ]] && grep -q "^CONFIG_KSU=" "$o/.config"; then exit 1; fi'
+    if batch_c_text.count(old_guard) != 1:
+        fail("batch-c.sh KSU guard changed; refusing unsafe module build")
+    batch_c.write_text(batch_c_text.replace(old_guard, new_guard, 1))
+
     for item in ("core/init.c", "extension/kpm/kpm.c", "extension/susfs_extension.c",
                  "include/uapi/ksu.h", "preinit/runner/runner.c"):
         if not (dest / item).is_file():
