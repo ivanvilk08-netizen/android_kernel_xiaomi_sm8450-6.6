@@ -93,7 +93,7 @@ jobs:
           - For other ROM ports, the installer uses the embedded, SHA-256-pinned known-good Marble DTBO from the Full Fix release and preserves the installed vendor_boot DTB.
           - Existing Skyward installer, backup/restore, recovery, partition checks, and write-readback flow are unchanged byte-for-byte.
           - AVB verification-disabled ports (top-level vbmeta flag 0x2 or 0x3) are handled according to libavb semantics: descriptors are not treated as active constraints, and the installed vbmeta is preserved byte-for-byte after independent staging checks.
-- AVB-enabled ports retain strict descriptor, chain, image-size, and module/vendor compatibility checks. Unsupported layouts are rejected before writes.
+          - AVB-enabled ports retain strict descriptor, chain, image-size, and module/vendor compatibility checks. Unsupported layouts are rejected before writes.
           - Archive integrity, embedded DTBO structure, AVB policy regression tests and installer syntax checks passed. Device flashing/runtime boot has not been tested.
           - HyperOS 4.0.8 ports using HyperOS 3.0.2 blobs, HyperOS 4.0.0.24, and Evolution X 12.5 still require validation against their actual boot/vendor_boot/vendor/DTBO images before being marked individually certified.
           EOF
