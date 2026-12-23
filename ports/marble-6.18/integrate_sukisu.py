@@ -58,27 +58,27 @@ def main() -> None:
     start, end = text.find(start_marker), text.find(end_marker)
     if start < 0 or end < start:
         fail("SukiSU Kbuild version block changed; refusing unsafe rewrite")
-    end = text.find("\\n", end)
+    end = text.find("\n", end)
     if end < 0:
         end = len(text)
 
     # Keep upstream manager identity/signature and 6.18 compatibility probes.
     # Replace only moving release/network lookups with deterministic pinned data.
     replacement = (
-        "# Hermetic Marble build: version comes from the pinned SukiSU checkout.\\n"
-        "REPO_OWNER  := shirkneko\\n"
-        "REPO_NAME   := SukiSU\\n"
-        "REPO_BRANCH := main\\n"
-        "VERSION_BASE := 30000\\n"
-        "VERSION_OFFSET := 996\\n"
-        "KSU_SOURCE_DIR ?= $(MDIR)\\n"
-        'KSU_SOURCE_SHA := $(shell git -C "$(KSU_SOURCE_DIR)" rev-parse --short=8 HEAD 2>/dev/null)\\n'
-        'KSU_SOURCE_COUNT := $(shell git -C "$(KSU_SOURCE_DIR)" rev-list --count origin/main 2>/dev/null || git -C "$(KSU_SOURCE_DIR)" rev-list --count HEAD 2>/dev/null)\\n'
-        "KSU_VERSION := $(if $(strip $(KSU_SOURCE_COUNT)),$(shell expr $(VERSION_BASE) + $(KSU_SOURCE_COUNT) + $(VERSION_OFFSET)),$(VERSION_BASE))\\n"
-        "VERSION_TAG := 3.0.0\\n"
-        "KSU_VERSION_FULL := v$(VERSION_TAG)-$(if $(KSU_SOURCE_SHA),$(KSU_SOURCE_SHA),unknown)@main\\n"
-        "$(info -- SukiSU-Nova pinned version: $(KSU_VERSION) [$(KSU_VERSION_FULL)])\\n"
-        "ccflags-y += -DKSU_VERSION=$(KSU_VERSION)\\n"
+        "# Hermetic Marble build: version comes from the pinned SukiSU checkout.\n"
+        "REPO_OWNER  := shirkneko\n"
+        "REPO_NAME   := SukiSU\n"
+        "REPO_BRANCH := main\n"
+        "VERSION_BASE := 30000\n"
+        "VERSION_OFFSET := 996\n"
+        "KSU_SOURCE_DIR ?= $(MDIR)\n"
+        'KSU_SOURCE_SHA := $(shell git -C "$(KSU_SOURCE_DIR)" rev-parse --short=8 HEAD 2>/dev/null)\n'
+        'KSU_SOURCE_COUNT := $(shell git -C "$(KSU_SOURCE_DIR)" rev-list --count origin/main 2>/dev/null || git -C "$(KSU_SOURCE_DIR)" rev-list --count HEAD 2>/dev/null)\n'
+        "KSU_VERSION := $(if $(strip $(KSU_SOURCE_COUNT)),$(shell expr $(VERSION_BASE) + $(KSU_SOURCE_COUNT) + $(VERSION_OFFSET)),$(VERSION_BASE))\n"
+        "VERSION_TAG := 3.0.0\n"
+        "KSU_VERSION_FULL := v$(VERSION_TAG)-$(if $(KSU_SOURCE_SHA),$(KSU_SOURCE_SHA),unknown)@main\n"
+        "$(info -- SukiSU-Nova pinned version: $(KSU_VERSION) [$(KSU_VERSION_FULL)])\n"
+        "ccflags-y += -DKSU_VERSION=$(KSU_VERSION)\n"
         "ccflags-y += -DKSU_VERSION_FULL=" + slash + '"$(KSU_VERSION_FULL)' + slash + '"'
     )
     kbuild.write_text(text[:start] + replacement + text[end:])
