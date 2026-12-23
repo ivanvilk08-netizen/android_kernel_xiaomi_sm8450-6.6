@@ -151,7 +151,7 @@ def patch_stage(data):
 '''
     new = '''            result, prefix, input_dtb = detect(source, limits)
             if prefix and not validate_profile_source(source, archive, prefix, input_dtb):
-                print("Unlisted Marble ROM port: preserving its installed DTBO and vendor_boot DTB.", flush=True)
+                print("Unlisted Marble ROM port: preserving its installed DTBO and vendor_boot DTB.", file=sys.stderr, flush=True)
                 prefix = ""
             print(install_mode(result, source, args.private))
 '''
