@@ -118,7 +118,36 @@ def patch_stage(data):
 
     helper_anchor = '''def check_installed_rom(source, limits, config, profile=None, *, overwrite=False):
 '''
-    helper_code = '''def prepare_dtbo_payload(source, archive, prefix, config, profile, old_desc, hdr, limits, output):
+    helper_code = '''def avb_verification_disabled(flags):
+    """AVB flag 0x2 disables verification and descriptor processing."""
+    return bool(flags & 0x2)
+
+
+def prepare_dtbo_payload(source, archive, prefix, config, profile, old_desc, hdr, limits, output):
+    """Use an exact ROM profile or retain the installed DTBO payload."""
+    if not prefix:
+        descriptor = only_hash(old_desc, "dtbo")
+        if hdr.flags != 3:
+            guard_old_image(source["dtbo"], descriptor)
+        if not 0 < descriptor.image_size <= limits["dtbo"]:
+            raise ValueError("Invalid installed DTBO AVB image size")
+        with source["dtbo"].open("rb") as stream:
+            payload = stream.read(descriptor.image_size)
+        if len(payload) != descriptor.image_size:
+            raise ValueError("Installed DTBO payload is truncated")
+        output.write_bytes(payload)
+        print("Generic Marble port: preserving installed DTBO and vendor_boot DTB.", flush=True)
+        return
+
+    member = prefix + "dtbo"
+    copy_member(archive, member, output)
+    if hashlib.sha256(output.read_bytes()).hexdigest() != config["dtbo_files"][member]:
+        raise ValueError("DTBO digest mismatch")
+    if hashlib.sha256(output.read_bytes()).hexdigest() != profile["trees"]["dtbo"]:
+        raise ValueError("Corrupt profile DTBO")
+
+
+'''
     """Use an exact ROM profile or retain the installed DTBO payload."""
     if not prefix:
         descriptor = only_hash(old_desc, "dtbo")
@@ -146,6 +175,25 @@ def patch_stage(data):
     if text.count(helper_anchor) != 1:
         raise SystemExit("stage helper insertion point changed")
     text = text.replace(helper_anchor, helper_code + helper_anchor, 1)
+
+    old_disabled = '''    already_disabled = config.get("preserve_disabled_avb") is True and hdr.flags == 3'''
+    new_disabled = '''    already_disabled = config.get("preserve_disabled_avb") is True and avb_verification_disabled(hdr.flags)'''
+    if text.count(old_disabled) != 2:
+        raise SystemExit("AVB disabled-state anchors changed")
+    text = text.replace(old_disabled, new_disabled)
+
+    old_flags = '''        if header.flags not in ((0, 3) if already_disabled else (0,)) or header.public_key_metadata_size:'''
+    new_flags = '''        if header.flags not in ((0, 2, 3) if already_disabled else (0,)) or header.public_key_metadata_size:'''
+    if text.count(old_flags) != 1:
+        raise SystemExit("AVB header-flags policy anchor changed")
+    text = text.replace(old_flags, new_flags, 1)
+
+    old_preserve = '''        if original[:4] != b"AVB0" or struct.unpack_from(">I", original, 120)[0] != 3:'''
+    new_preserve = '''        original_flags = struct.unpack_from(">I", original, 120)[0] if original[:4] == b"AVB0" else -1
+        if original_flags != hdr.flags or not avb_verification_disabled(original_flags):'''
+    if text.count(old_preserve) != 1:
+        raise SystemExit("Preserved vbmeta flag check anchor changed")
+    text = text.replace(old_preserve, new_preserve, 1)
 
     old_call = '''    overwrite, prefix, input_dtb = detect(source, limits)
     validate_profile_source(source, archive, prefix, input_dtb)
@@ -216,6 +264,15 @@ def extract_function(source, name):
     raise SystemExit(f"Missing function {name}")
 
 def test_runtime_helpers(stage_bytes, source_zip):
+    policy_node = extract_function(stage_bytes, "avb_verification_disabled")
+    policy_ns = {}
+    exec(compile(ast.Module(body=[policy_node], type_ignores=[]), "<avb-policy-test>", "exec"), policy_ns)
+    policy = policy_ns["avb_verification_disabled"]
+    for flags, expected in ((0, False), (1, False), (2, True), (3, True)):
+        if policy(flags) is not expected:
+            raise SystemExit(f"AVB verification-disabled policy failed for flags={flags:#x}")
+    if "if already_disabled or name not in FIXED or name == \"vbmeta_system\":" not in stage_bytes.decode("utf-8"):
+        raise SystemExit("Disabled-verification fixed-partition extent guard changed")
     # The exact two existing profiles still resolve, but a mismatched ROM
     # falls back to local DTBO/DTB preservation instead of receiving them.
     ns = {"json": json, "hashlib": hashlib, "struct": struct}
