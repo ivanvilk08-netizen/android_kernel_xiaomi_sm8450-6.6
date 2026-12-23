@@ -111,7 +111,7 @@ def patch_stage(data):
             original_dtbo = stream.read(dtbo_descriptor.image_size)
         if len(original_dtbo) != dtbo_descriptor.image_size or len(original_dtbo) > limits["dtbo"]:
             raise ValueError("Installed port DTBO image length is invalid")
-        target("dtbo").write_bytes(original_dtbo.ljust(limits["dtbo"], b"\\0"))
+        target("dtbo").write_bytes(original_dtbo)
 '''
     if text.count(old) != 1:
         raise SystemExit("DTBO staging block changed")
