@@ -61,7 +61,7 @@ require(
     "UFS CGC policy honours disable-cgc",
     ufs,
     'of_property_read_bool(np, "disable-cgc")',
-    start="static int ufs_qcom_enable_hw_clk_gating",
+    start="static void ufs_qcom_enable_hw_clk_gating",
     end="static ",
 )
 require(
