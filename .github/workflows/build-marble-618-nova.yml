@@ -75,6 +75,7 @@ jobs:
           python3 "$GITHUB_WORKSPACE/ports/marble-6.18/apply_6_6_safety.py" "$RUNNER_TEMP/marble-src/common"
           python3 tests/test-u.py
           C="$RUNNER_TEMP/marble-src/common" X="$(mktemp -d)" python3 tests/test-v325.py
+          python3 "$GITHUB_WORKSPACE/ports/marble-6.18/audit_recovery_otg.py" "$GITHUB_WORKSPACE/amd-618"
 
       - name: Integrate pinned SukiSU-Nova
         run: |
