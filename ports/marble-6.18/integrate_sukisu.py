@@ -58,27 +58,45 @@ def main() -> None:
     start, end = text.find(start_marker), text.find(end_marker)
     if start < 0 or end < start:
         fail("SukiSU Kbuild version block changed; refusing unsafe rewrite")
-    end = text.find("\n", end)
+    end = text.find("\\n", end)
     if end < 0:
         end = len(text)
+
+    # Keep upstream manager identity/signature and 6.18 compatibility probes.
+    # Replace only moving release/network lookups with deterministic pinned data.
     replacement = (
-        "# Hermetic Marble build: version comes from the checked-out SukiSU commit.\n"
-        "KSU_SOURCE_DIR ?= $(MDIR)\n"
-        'KSU_SOURCE_SHA := $(shell git -C "$(KSU_SOURCE_DIR)" rev-parse --short=8 HEAD 2>/dev/null)\n'
-        'KSU_SOURCE_COUNT := $(shell git -C "$(KSU_SOURCE_DIR)" rev-list --count HEAD 2>/dev/null)\n'
-        "KSU_VERSION := $(if $(strip $(KSU_SOURCE_COUNT)),$(shell expr 30000 + $(KSU_SOURCE_COUNT) + 996),30000)\n"
-        "KSU_VERSION_FULL := v3.0.0-$(if $(KSU_SOURCE_SHA),$(KSU_SOURCE_SHA),unknown)@main\n"
-        "ccflags-y += -DKSU_VERSION=$(KSU_VERSION)\n"
+        "# Hermetic Marble build: version comes from the pinned SukiSU checkout.\\n"
+        "REPO_OWNER  := shirkneko\\n"
+        "REPO_NAME   := SukiSU\\n"
+        "REPO_BRANCH := main\\n"
+        "VERSION_BASE := 30000\\n"
+        "VERSION_OFFSET := 996\\n"
+        "KSU_SOURCE_DIR ?= $(MDIR)\\n"
+        'KSU_SOURCE_SHA := $(shell git -C "$(KSU_SOURCE_DIR)" rev-parse --short=8 HEAD 2>/dev/null)\\n'
+        'KSU_SOURCE_COUNT := $(shell git -C "$(KSU_SOURCE_DIR)" rev-list --count origin/main 2>/dev/null || git -C "$(KSU_SOURCE_DIR)" rev-list --count HEAD 2>/dev/null)\\n'
+        "KSU_VERSION := $(if $(strip $(KSU_SOURCE_COUNT)),$(shell expr $(VERSION_BASE) + $(KSU_SOURCE_COUNT) + $(VERSION_OFFSET)),$(VERSION_BASE))\\n"
+        "VERSION_TAG := 3.0.0\\n"
+        "KSU_VERSION_FULL := v$(VERSION_TAG)-$(if $(KSU_SOURCE_SHA),$(KSU_SOURCE_SHA),unknown)@main\\n"
+        "$(info -- SukiSU-Nova pinned version: $(KSU_VERSION) [$(KSU_VERSION_FULL)])\\n"
+        "ccflags-y += -DKSU_VERSION=$(KSU_VERSION)\\n"
         "ccflags-y += -DKSU_VERSION_FULL=" + slash + '"$(KSU_VERSION_FULL)' + slash + '"'
     )
     kbuild.write_text(text[:start] + replacement + text[end:])
-
-    build_py = workspace / "build.py"
-    bt = build_py.read_text()
-    old = "if v != 'rootless': raise SystemExit('rootless only')"
-    if bt.count(old) != 1:
-        fail("workspace/build.py variant guard changed")
-    build_py.write_text(bt.replace(old, "if v not in ('rootless', 'nova'): raise SystemExit('rootless or nova only')", 1))
+    rewritten = kbuild.read_text()
+    required_kbuild = (
+        "KSU_PACKAGE_NAME ?= com.sukisu.nova",
+        "KSU_EXPECTED_SIZE ?= 0x35c",
+        "KSU_EXPECTED_HASH ?= 947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef",
+        "KSU_IS_PR_BUILD ?= 0",
+        "KSU_NEW_DCACHE_FLUSH",
+        "KSU_HAS_NEW_VFS_GETATTR",
+        "KSU_COMPAT_HAS_PROC_OPS",
+    )
+    for marker in required_kbuild:
+        if marker not in rewritten:
+            fail(f"upstream SukiSU Kbuild metadata/compatibility probe was lost: {marker}")
+    if "RELEASE_API_BASE" in rewritten or "CURL_BIN" in rewritten:
+        fail("network-based SukiSU release lookup remains in hermetic Kbuild")
 
     for item in ("core/init.c", "extension/kpm/kpm.c", "extension/susfs_extension.c",
                  "include/uapi/ksu.h", "preinit/runner/runner.c"):
