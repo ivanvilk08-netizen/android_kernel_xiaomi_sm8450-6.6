@@ -150,7 +150,8 @@ jobs:
           - Repacked from the verified Kkekeke release asset; no kernel compilation.
           - Installer retains the existing Skyward backup/restore and readback flow.
           - Added strict preflight checks for the installed DTBO and vendor_boot DTB profile. It accepts either the matching stock HyperT profile or the matching state already migrated by the first Skyward ZIP; unknown ROM/profile inputs are rejected before writes.
-          - All installer binaries, Skyward Recovery payload, and supporting tools remain byte-identical to the first ZIP. Only stage/stage.py was changed.
+          - Removed the hard-coded 9-GiB super-size equality check. The installer now verifies the actual super block device and parses live dynamic-partition metadata with read-only `lptools free`; any requested vendor_dlkm growth is still subject to the live group-capacity check and rollback verification.
+          - Installer binaries, Skyward Recovery payload, and supporting tools remain byte-identical to the first ZIP. Only install.sh and stage/stage.py are patched; kernel images and module payloads are unchanged.
           - Static checks passed in CI. Device flashing/runtime behavior has not been tested by CI.
           EOF
       - name: Upload final ZIP artifact
