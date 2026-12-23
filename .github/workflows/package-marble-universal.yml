@@ -111,7 +111,7 @@ jobs:
             exit 1
           fi
           cat > release-notes.md <<'EOF'
-          ## Marble 6.6.165 — adaptive ROM-port package (r5.1 fragment fit)
+          ## Marble 6.6.165 — adaptive ROM-port package (r5.2 fragments fit)
 
           - Target: POCO F5 / Redmi K60 (marble / marblein only).
           - Nova (KernelSU/KPM) and Rootless variants.
