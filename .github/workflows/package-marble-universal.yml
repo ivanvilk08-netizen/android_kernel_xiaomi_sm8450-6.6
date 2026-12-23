@@ -79,7 +79,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="marble-6.6.165-universal-ports-skyward-r1"
+          tag="marble-6.6.165-universal-ports-skyward-r2-old-dtbo"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release tag already exists; refusing to overwrite it."
             exit 1
@@ -93,7 +93,7 @@ jobs:
           - For other ROM ports, the installer uses the embedded, SHA-256-pinned known-good Marble DTBO from the Full Fix release and preserves the installed vendor_boot DTB.
           - Existing Skyward installer, backup/restore, recovery, partition checks, and write-readback flow are unchanged byte-for-byte.
           - The installer still requires the supported Marble partition geometry, boot v4 layout, AVB chain and module/vendor compatibility checks. Unsupported layouts are rejected before writes.
-          - Static package and synthetic compatibility tests passed. Device flashing/runtime boot has not been tested.
+          - Archive integrity, embedded DTBO structure and installer syntax checks passed. Device flashing/runtime boot has not been tested.
           - HyperOS 4.0.8 ports using HyperOS 3.0.2 blobs, HyperOS 4.0.0.24, and Evolution X 12.5 still require validation against their actual boot/vendor_boot/vendor/DTBO images before being marked individually certified.
           EOF
           gh release create "$tag" \
