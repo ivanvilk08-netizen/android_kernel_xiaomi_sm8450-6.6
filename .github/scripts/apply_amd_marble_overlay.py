@@ -21,11 +21,14 @@ MERGE=r"""
 git -C modules config user.name "Marble CI"
 git -C modules config user.email "marble-ci@users.noreply.github.com"
 test "$(git -C modules rev-parse HEAD)" = "65014260f19ab34922f2a3a2069a90fc0191bf95"
+# Commit the audited AMD overlay before merging; Git refuses to merge over a dirty worktree.
+git -C modules add -A
+git -C modules -c user.name="Marble CI" -c user.email="marble-ci@users.noreply.github.com" commit -m "Apply audited AMD driver overlay"
 git -C modules fetch --depth=26 --no-tags "https://github.com/tgiraud2007/android_kernel_xiaomi_sm8450-modules-6.6.git" "0866e1a75f33a426beab5a0c1a22ffdc227166ae"
 test "$(git -C modules merge-base HEAD FETCH_HEAD)" = "65014260f19ab34922f2a3a2069a90fc0191bf95"
 if ! git -C modules merge --no-edit --no-ff -X theirs FETCH_HEAD; then
     conflicts="$(git -C modules diff --name-only --diff-filter=U || true)"
-    git -C modules merge --abort || true
+    if git -C modules rev-parse -q --verify MERGE_HEAD >/dev/null; then git -C modules merge --abort; fi
     echo "Upstream module merge conflict:" >&2
     printf '%s\n' "$conflicts" >&2
     exit 1
