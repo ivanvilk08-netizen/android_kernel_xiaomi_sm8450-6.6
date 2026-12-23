@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build a fail-closed, adaptive Marble ROM-port ZIP from the audited Full Fix package."""
+# r5: preserve the audited installer while packing vendor_dlkm EROFS fragments.
 import argparse
 import ast
 import hashlib
