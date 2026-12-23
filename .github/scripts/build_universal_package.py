@@ -34,6 +34,25 @@ BASELINE = {
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
+def patch_installer(data):
+    actual = sha(data)
+    expected = BASELINE["install.sh"]
+    if actual != expected:
+        raise SystemExit(f"Unexpected install.sh baseline: {actual}")
+    text = data.decode("utf-8")
+    old = 'test "$(size "$physical/super")" = 9663676416 || fail "Unexpected Marble super layout"'
+    new = '''super_size=$(size "$physical/super") || fail "Cannot inspect physical super"
+case "$super_size" in ''|0|*[!0-9]*) fail "Invalid physical super size";; esac
+# Accept variable Marble super capacities, but validate LP metadata and
+# retain the independent per-partition size, mapping, resize and readback guards.
+test "$super_size" -ge 8589934592 && test "$super_size" -le 17179869184 ||
+    fail "Unsupported Marble super capacity"
+lp free >/dev/null 2>&1 || fail "Cannot read dynamic partition metadata"'''
+    if text.count(old) != 1:
+        raise SystemExit("super geometry guard anchor changed")
+    text = text.replace(old, new, 1)
+    return text.encode("utf-8")
+
 def patch_stage(data):
     actual = sha(data)
     if actual != STAGE_SHA256:
@@ -345,11 +364,17 @@ def main():
                 raise SystemExit(f"{variant}: module-layout digest does not match profile binding")
 
         stage_out = patch_stage(src.read("stage/stage.py"))
+        installer_out = patch_installer(src.read("install.sh"))
         test_runtime_helpers(stage_out, src)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(output_path, "w", allowZip64=True) as dst:
             for info in src.infolist():
-                blob = stage_out if info.filename == "stage/stage.py" else src.read(info)
+                if info.filename == "stage/stage.py":
+                    blob = stage_out
+                elif info.filename == "install.sh":
+                    blob = installer_out
+                else:
+                    blob = src.read(info)
                 dst.writestr(info, blob, compress_type=info.compress_type, compresslevel=6)
 
     with zipfile.ZipFile(source_path) as src, zipfile.ZipFile(output_path) as dst:
@@ -361,14 +386,17 @@ def main():
         for info in src.infolist():
             before, after = src.read(info.filename), dst.read(info.filename)
             if before != after:
-                if info.filename != "stage/stage.py":
+                if info.filename not in ("install.sh", "stage/stage.py"):
                     raise SystemExit(f"Unexpected changed payload: {info.filename}")
                 changed.append(info.filename)
-        if changed != ["stage/stage.py"]:
+        if changed != ["install.sh", "stage/stage.py"]:
             raise SystemExit(f"Unexpected modified-file set: {changed}")
         for name, expected in BASELINE.items():
-            if sha(dst.read(name)) != expected:
+            if name != "install.sh" and sha(dst.read(name)) != expected:
                 raise SystemExit(f"Final installer/Recovery regression: {name}")
+        final_installer = dst.read("install.sh").decode("utf-8")
+        if "9663676416" in final_installer or "lp free >/dev/null 2>&1" not in final_installer:
+            raise SystemExit("Final installer still pins super geometry or lost LP metadata validation")
         print("UNIVERSAL_ZIP_OK")
         print("Entries:", len(dst.infolist()), "Only changed member: stage/stage.py")
         print("SHA-256:", sha(output_path.read_bytes()))
