@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build a fail-closed, adaptive Marble ROM-port ZIP from the audited Full Fix package."""
-# r5: preserve the audited installer while packing vendor_dlkm EROFS fragments.
+# r5.2: use standard EROFS fragments instead of the discouraged all-fragments mode.
 import argparse
 import ast
 import hashlib
@@ -64,19 +64,20 @@ def patch_recipes(data):
             "--mkfs-time", "--preserve-mtime", f"--mount-point=/{partition}", output, "/proc/self/fd/0"]'''
     new = '''    args = [mkfs, "--quiet", "--tar=f", "-zlz4hc,level=12"]
     if partition == "vendor_dlkm":
-        # Keep 64 KiB BIG_PCLUSTER and pack compressed file data into EROFS
-        # fragments; build-time dedupe removes repeated blocks. The target 6.6
-        # reader supports fragments; fs_stage mounts and inventories the image
-        # before any partition write.
-        args += ["-C65536", "-Eall-fragments,dedupe"]
+        # Keep 64 KiB BIG_PCLUSTER. Use normal tail/small-file fragments,
+        # not all-fragments (which packs every whole file and is discouraged
+        # for normal runtime use). Dedupe applies to fragment data.
+        # fs_stage must still mount and inventory the completed image before
+        # any partition write; unsupported EROFS is a hard, no-write failure.
+        args += ["-C65536", "-Efragments,dedupe"]
     args += ["-T", "1230768000", "--mkfs-time", "--preserve-mtime",
              f"--mount-point=/{partition}", output, "/proc/self/fd/0"]'''
     if text.count(old) != 1:
         raise SystemExit("vendor_dlkm EROFS compressor anchor changed")
     text = text.replace(old, new, 1)
     compile(text, "stage/recipes.py", "exec")
-    if ('"-C65536"' not in text or '"-Eall-fragments,dedupe"' not in text
-            or '"-zlz4hc,9"' in text):
+    if ('"-C65536"' not in text or '"-Efragments,dedupe"' not in text
+            or '"-Eall-fragments,dedupe"' in text or '"-zlz4hc,9"' in text):
         raise SystemExit("vendor_dlkm compression policy regression")
     return text.encode("utf-8")
 
