@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build a fail-closed, adaptive Marble ROM-port ZIP from the audited Full Fix package."""
-# r5.2: use standard EROFS fragments instead of the discouraged all-fragments mode.
+# r5.3: use the recovery-compatible EROFS profile; no fragment/dedupe features.
 import argparse
 import ast
 import hashlib
@@ -64,12 +64,11 @@ def patch_recipes(data):
             "--mkfs-time", "--preserve-mtime", f"--mount-point=/{partition}", output, "/proc/self/fd/0"]'''
     new = '''    args = [mkfs, "--quiet", "--tar=f", "-zlz4hc,level=12"]
     if partition == "vendor_dlkm":
-        # Keep 64 KiB BIG_PCLUSTER. Use normal tail/small-file fragments,
-        # not all-fragments (which packs every whole file and is discouraged
-        # for normal runtime use). Dedupe applies to fragment data.
-        # fs_stage must still mount and inventory the completed image before
-        # any partition write; unsupported EROFS is a hard, no-write failure.
-        args += ["-C65536", "-Efragments,dedupe"]
+        # Match the previously recovery-mountable r4 EROFS profile:
+        # 64 KiB physical clusters, with no optional fragments/dedupe features.
+        # Keep the real-image mount and full module inventory check before
+        # any partition write; mount failure remains a hard, no-write failure.
+        args += ["-C65536"]
     args += ["-T", "1230768000", "--mkfs-time", "--preserve-mtime",
              f"--mount-point=/{partition}", output, "/proc/self/fd/0"]'''
     if text.count(old) != 1:
@@ -78,7 +77,7 @@ def patch_recipes(data):
     compile(text, "stage/recipes.py", "exec")
     if ('"-C65536"' not in text or '"-Efragments,dedupe"' not in text
             or '"-Eall-fragments,dedupe"' in text or '"-zlz4hc,9"' in text):
-        raise SystemExit("vendor_dlkm compression policy regression")
+        raise SystemExit("vendor_dlkm recovery-compatible compression policy regression")
     return text.encode("utf-8")
 
 def patch_stage(data):
