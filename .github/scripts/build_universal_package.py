@@ -98,7 +98,61 @@ lp free >/dev/null 2>&1 || fail "Cannot read dynamic partition metadata"'''
     text = text.replace(old_extract, new_extract, 1)
 
     marker = "save_backup() {"
-    helpers = r'''vendor_original_size=
+    helpers = r'''report_mapping_state() {
+    name=$1
+    dev=$(device "$name")
+    resolved=$(readlink -f "$dev" 2>/dev/null) || {
+        ui "Mapping diagnostic: cannot resolve $dev"
+        return 0
+    }
+    sys="/sys/class/block/${resolved##*/}"
+    devno=$(cat "$sys/dev" 2>/dev/null)
+    ui "Mapping diagnostic: $name$slot path=$resolved dev=$devno"
+    if test -n "$devno"; then
+        awk -v key="$devno" '$3 == key { print "mount: " $5 " (" $0 ")" }' "$mountinfo" |
+            while IFS= read -r line; do ui "$line"; done
+    fi
+    for held in "$sys"/holders/*; do
+        test -e "$held" || continue
+        holder=${held##*/}
+        holder_name=$(cat "/sys/class/block/$holder/dm/name" 2>/dev/null)
+        ui "Active holder: ${holder_name:-$holder}"
+    done
+    if command -v dmsetup >/dev/null 2>&1; then
+        dmsetup info -c --noheadings -o name,open "$resolved" 2>&1 |
+            while IFS= read -r line; do ui "dmsetup: $line"; done
+    fi
+}
+unmap_partition_safely() {
+    name=$1
+    dev=$(device "$name")
+    if in_use "$dev"; then
+        ui "Refusing to unmap active logical partition: $name$slot"
+        report_mapping_state "$name"
+        return 1
+    fi
+    sync
+    attempt=1
+    while test "$attempt" -le 3; do
+        log="$WORK/$name-unmap-$attempt.log"
+        if lp unmap "$name$slot" >"$log" 2>&1; then
+            return 0
+        fi
+        while IFS= read -r line; do ui "lptools unmap: $line"; done <"$log"
+        if test "$attempt" -lt 3; then
+            sleep 1
+            if in_use "$dev"; then
+                ui "Logical partition became busy during unmap retry: $name$slot"
+                report_mapping_state "$name"
+                return 1
+            fi
+        fi
+        attempt=$((attempt + 1))
+    done
+    report_mapping_state "$name"
+    return 1
+}
+vendor_original_size=
 vendor_pre_hash=
 undo_vendor_shrink() {
     test "$mode" = install || return 1
@@ -111,7 +165,7 @@ undo_vendor_shrink() {
     fi
     test "$observed" -lt "$vendor_original_size" || return 1
     in_use "$(device vendor)" && return 1
-    lp unmap "vendor$slot" >&2 || return 1
+    unmap_partition_safely vendor || return 1
     lp resize "vendor$slot" "$vendor_original_size" >&2 || { map vendor; return 1; }
     map vendor || return 1
     test "$(size "$(device vendor)")" = "$vendor_original_size" || return 1
@@ -148,9 +202,9 @@ resize_vendor() {
         fail "Unexpected vendor resize mode"
     fi
     ui "Resizing vendor$slot: $current -> $want_vendor"
-    if ! lp unmap "vendor$slot" >&2; then
+    if ! unmap_partition_safely vendor; then
         map vendor || fail "Cannot re-map vendor after unmap failure"
-        fail "Cannot unmap vendor"
+        fail "Cannot unmap vendor safely; inspect mapping diagnostics above"
     fi
     started=yes
     if lp resize "vendor$slot" "$want_vendor" >"$WORK/vendor-resize.log" 2>&1 &&
@@ -743,6 +797,18 @@ def main():
             raise SystemExit("Portable runtime userdata extraction/cleanup guard is incomplete")
         if 'unzip -q "$ZIPFILE" \'runtime/*\' \'stage/*\' \'notices/*\' -d "$WORK"' in final_installer:
             raise SystemExit("Portable runtime must not be extracted into recovery /tmp")
+        required_unmap_guards = (
+            "unmap_partition_safely()",
+            "report_mapping_state()",
+            'while test "$attempt" -le 3',
+            'dmsetup info -c --noheadings -o name,open',
+            "unmap_partition_safely vendor",
+            "inspect mapping diagnostics above",
+        )
+        if any(token not in final_installer for token in required_unmap_guards):
+            raise SystemExit("Safe logical-partition unmap retry/diagnostic guard is incomplete")
+        if 'lp unmap "vendor$slot" >&2' in final_installer:
+            raise SystemExit("Vendor unmap bypasses the safe diagnostic helper")
         print("UNIVERSAL_ZIP_OK")
         print("Entries:", len(dst.infolist()), "Changed members: install.sh, stage/stage.py, stage/recipes.py")
         print("SHA-256:", sha(output_path.read_bytes()))
