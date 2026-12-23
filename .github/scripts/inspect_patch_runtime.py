@@ -31,6 +31,18 @@ def main():
                 for n, line in enumerate(lines, 1):
                     if any(k in line.lower() for k in ("work=", "mktemp", "zipfile", "zipstore", "unzip", "tmpdir", "runtime")):
                         print(f"{n:5}: {line[:400]}")
+            if i.filename == "META-INF/com/google/android/update-binary":
+                lines = z.read(i).decode("utf-8", "replace").splitlines()
+                print("\\nUPDATE_BINARY_WORKSPACE_SETUP:")
+                for n, line in enumerate(lines, 1):
+                    if any(k in line.lower() for k in ("work", "tmpdir", "mktemp", "writable", "exec", "install.sh")):
+                        print(f"{n:5}: {line[:400]}")
+            if i.filename == "install.sh":
+                lines = z.read(i).decode("utf-8", "replace").splitlines()
+                print("\\nINSTALLER_WORKSPACE_SETUP:")
+                for n, line in enumerate(lines[:230], 1):
+                    if any(k in line.lower() for k in ("work", "tmpdir", "mktemp", "writable", "storage", "unzip")):
+                        print(f"{n:5}: {line[:400]}")
             if i.filename == "tools/zipstore":
                 import tempfile, subprocess
                 with tempfile.NamedTemporaryFile() as tmp:
