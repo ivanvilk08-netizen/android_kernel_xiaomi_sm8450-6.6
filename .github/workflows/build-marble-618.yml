@@ -48,7 +48,7 @@ jobs:
             bc bison build-essential ccache cmake flex g++ gcc-aarch64-linux-gnu \
             git libc6-dev-arm64-cross linux-libc-dev-arm64-cross libdw-dev libelf-dev liblz4-dev lz4 libncurses-dev libssl-dev \
             libzstd-dev lld-21 llvm-21 clang-21 libclang-21-dev pahole python3 qemu-user-static \
-            libc6-dev-arm64-cross rsync zlib1g-dev zstd
+            rsync zlib1g-dev zstd
           rustup toolchain install 1.93.1 --profile minimal
           rustup default 1.93.1
           rustup component add rust-src --toolchain 1.93.1
@@ -65,7 +65,6 @@ jobs:
           python3 "$GITHUB_WORKSPACE/ports/marble-6.18/apply_6_6_ufs_fixes.py" "$RUNNER_TEMP/marble-src/common" "$RUNNER_TEMP/marble-src/devicetrees"
           python3 "$GITHUB_WORKSPACE/ports/marble-6.18/audit_6_6_carryover.py" "$RUNNER_TEMP/marble-src/common"
           python3 "$GITHUB_WORKSPACE/ports/marble-6.18/apply_6_6_safety.py" "$RUNNER_TEMP/marble-src/common"
-          python3 "$GITHUB_WORKSPACE/ports/marble-6.18/apply_6_6_ufs_fixes.py" "$RUNNER_TEMP/marble-src/common" "$RUNNER_TEMP/marble-src/devicetrees"
           python3 tests/test-u.py
           C="$RUNNER_TEMP/marble-src/common" X="$(mktemp -d)" python3 tests/test-v325.py
 
