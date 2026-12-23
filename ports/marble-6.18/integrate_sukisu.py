@@ -73,7 +73,7 @@ def main() -> None:
         "VERSION_OFFSET := 996\n"
         "KSU_SOURCE_DIR ?= $(MDIR)\n"
         'KSU_SOURCE_SHA := $(shell git -C "$(KSU_SOURCE_DIR)" rev-parse --short=8 HEAD 2>/dev/null)\n'
-        'KSU_SOURCE_COUNT := $(shell git -C "$(KSU_SOURCE_DIR)" rev-list --count origin/main 2>/dev/null || git -C "$(KSU_SOURCE_DIR)" rev-list --count HEAD 2>/dev/null)\n'
+        'KSU_SOURCE_COUNT := $(shell git -C "$(KSU_SOURCE_DIR)" rev-list --count HEAD 2>/dev/null)\n'
         "KSU_VERSION := $(if $(strip $(KSU_SOURCE_COUNT)),$(shell expr $(VERSION_BASE) + $(KSU_SOURCE_COUNT) + $(VERSION_OFFSET)),$(VERSION_BASE))\n"
         "VERSION_TAG := 3.0.0\n"
         "KSU_VERSION_FULL := v$(VERSION_TAG)-$(if $(KSU_SOURCE_SHA),$(KSU_SOURCE_SHA),unknown)@main\n"
@@ -95,7 +95,7 @@ def main() -> None:
     for marker in required_kbuild:
         if marker not in rewritten:
             fail(f"upstream SukiSU Kbuild metadata/compatibility probe was lost: {marker}")
-    if "RELEASE_API_BASE" in rewritten or "CURL_BIN" in rewritten:
+    if "RELEASE_API_BASE" in rewritten or "CURL_BIN" in rewritten or "origin/main" in rewritten:
         fail("network-based SukiSU release lookup remains in hermetic Kbuild")
 
     # The AMD recipe is rootless-only by default. Keep the variant isolated,
