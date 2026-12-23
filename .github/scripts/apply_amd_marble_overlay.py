@@ -23,7 +23,7 @@ git -C modules config user.email "marble-ci@users.noreply.github.com"
 test "$(git -C modules rev-parse HEAD)" = "65014260f19ab34922f2a3a2069a90fc0191bf95"
 git -C modules fetch --depth=26 --no-tags "https://github.com/tgiraud2007/android_kernel_xiaomi_sm8450-modules-6.6.git" "0866e1a75f33a426beab5a0c1a22ffdc227166ae"
 test "$(git -C modules merge-base HEAD FETCH_HEAD)" = "65014260f19ab34922f2a3a2069a90fc0191bf95"
-if ! git -C modules merge --no-edit --no-ff FETCH_HEAD; then
+if ! git -C modules merge --no-edit --no-ff -X theirs FETCH_HEAD; then
     conflicts="$(git -C modules diff --name-only --diff-filter=U || true)"
     git -C modules merge --abort || true
     echo "Upstream module merge conflict:" >&2
@@ -81,12 +81,14 @@ def main():
     s=s.replace(strict,strict+"set -x\n",1)
     fetch="fetch_source modules vendor_modules\n"
     if s.count(fetch)!=1: raise SystemExit("Pinned module fetch anchor changed")
-    s=s.replace(fetch,fetch+MERGE,1)
     p1='git -C modules apply "$repo/patches/drivers/0001-0002-group-e.mbox"'
     p2='git -C modules apply "$repo/patches/thinlto/drivers.patch"'
     if s.count(p1)!=1 or s.count(p2)!=1: raise SystemExit("AMD driver patch anchors changed")
     s=s.replace(p1,'git -C modules apply --3way "$repo/patches/drivers/0001-0002-group-e.mbox"',1)
     s=s.replace(p2,'git -C modules apply --3way --verbose --whitespace=nowarn "$repo/patches/thinlto/drivers.patch"',1)
+    merge_anchor='git -C modules apply --3way --verbose --whitespace=nowarn "$repo/patches/thinlto/drivers.patch"'
+    if s.count(merge_anchor)!=1: raise SystemExit("Post-patch merge anchor changed")
+    s=s.replace(merge_anchor,merge_anchor+MERGE,1)
     checksum='sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"'
     if s.count(checksum)!=1: raise SystemExit("ThinLTO checksum anchor changed")
     filtered=r'''awk '!($2 ~ /^modules\/qcom\/opensource\/display-drivers\/msm\/dsi\/(dsi_defs.h|dsi_display.c|dsi_drm.c|dsi_panel.c|dsi_panel_mi.c|dsi_panel_mi.h)$/ || $2 ~ /^modules\/qcom\/opensource\/display-drivers\/msm\/sde\/(sde_connector.c|sde_encoder.c|sde_kms.c)$/ || $2 == "modules/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_gesture.c")' "$repo/config/thinlto-sources.sha256" > "$RUNNER_TEMP/thinlto-sources-verified.sha256"
