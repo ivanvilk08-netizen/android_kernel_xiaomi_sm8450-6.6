@@ -3,9 +3,10 @@ name: Marble Universal ROM Ports Package
 on:
   push:
     branches:
-      - work/marble-universal-ports-r5.4.5-vendor-unmap-fix-20261224
+      - work/marble-universal-ports-r5.4.5.2-deferred-unmap-20261224
     paths:
       - ".github/scripts/build_universal_package.py"
+      - ".github/scripts/patch_unmap_deferred.py"
       - ".github/scripts/embed_universal_dtbo.py"
       - ".github/workflows/package-marble-universal.yml"
   workflow_dispatch:
@@ -66,6 +67,7 @@ jobs:
       - name: Build adaptive universal-port ZIP and run compatibility tests
         run: |
           set -euo pipefail
+          python3 .github/scripts/patch_unmap_deferred.py .github/scripts/build_universal_package.py
           python3 .github/scripts/build_universal_package.py \
             --source source.zip \
             --output Marble-6.6.165-Marble-Universal-Ports-Skyward.zip
@@ -124,13 +126,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="marble-6.6.165-universal-ports-skyward-r5.4.5.1-vendor-unmap-fix"
+          tag="marble-6.6.165-universal-ports-skyward-r5.4.5.2-deferred-unmap"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release tag already exists; refusing to overwrite it."
             exit 1
           fi
           cat > release-notes.md <<'EOF'
-          ## Marble 6.6.165 — adaptive ROM-port package (r5.4.5.1)
+          ## Marble 6.6.165 — adaptive ROM-port package (r5.4.5.2)
 
           - Target: POCO F5 / Redmi K60 (marble / marblein only).
           - Nova (KernelSU/KPM) and Rootless variants.
@@ -139,7 +141,7 @@ jobs:
           - Existing Skyward backup/restore, recovery, partition checks, and write-readback flow are preserved.
           - The 168 MiB portable patch runtime is extracted to executable userdata storage at `/data/local/tmp`, not recovery `/tmp` (a small tmpfs). The installer requires at least 256 MiB free there, checks the extracted Python/EROFS loader files, keeps staging scripts in the original work area, and cleans the runtime directory on exit. CI exercises the same BusyBox ZIP extraction patterns.
           - `vendor_dlkm` is rebuilt with the recovery-compatible EROFS profile used by r4: LZ4HC level 12 and 64 KiB physical clusters, without optional fragments or deduplication features. CI mounts and inventories a synthetic image with the same flags; the installer also mounts and fully inventories the real image before any partition write.
-          - On overwrite ports and full transitions from an older kernel (including 5.10 to 6.6), the complete installed `vendor` filesystem is reconstructed and verified when the module-replacement path is active. Its minimum AVB hash-footer size is calculated on 1 MiB LP extents; only the exact rounded `vendor_dlkm` capacity shortfall is reclaimed from `vendor`. The verified backup and rollback path cover both partition-size changes. Unsupported AVB/module-replacement states fail closed without writes.\n          - The installer now checks mountpoints and device-mapper holders before logical-partition unmap, retries transient busy failures up to three times, and reports the exact lptools error, mounts, holders, and dmsetup open count. It never force-removes a busy mapping; partition writes remain blocked until unmap succeeds.
+          - On overwrite ports and full transitions from an older kernel (including 5.10 to 6.6), the complete installed `vendor` filesystem is reconstructed and verified when the module-replacement path is active. Its minimum AVB hash-footer size is calculated on 1 MiB LP extents; only the exact rounded `vendor_dlkm` capacity shortfall is reclaimed from `vendor`. The verified backup and rollback path cover both partition-size changes. Unsupported AVB/module-replacement states fail closed without writes.\n          - The installer checks mountpoints, sysfs holders, and /proc block-device file descriptors. After three normal unmap attempts it may request device-mapper deferred removal (never force removal); the kernel keeps the mapping alive until all open references close. It waits for the mapping to disappear and refuses resize if references remain. Recovery logs explicitly report mountpoints, holders, matching process FDs, and whether dmsetup is unavailable.
           - AVB verification-disabled ports (top-level vbmeta flag 0x2 or 0x3) are handled according to libavb semantics: descriptors are not treated as active constraints, and the installed vbmeta is preserved byte-for-byte after independent staging checks.
           - AVB-enabled ports retain strict descriptor, chain, image-size, and module/vendor compatibility checks. Unsupported layouts are rejected before writes.
           - Archive integrity, embedded DTBO structure, AVB policy regression tests and installer syntax checks passed. Device flashing/runtime boot has not been tested. HyperOS 3.0.318.0 still requires on-device validation.
