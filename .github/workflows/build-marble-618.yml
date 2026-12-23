@@ -1,0 +1,112 @@
+name: Marble 6.18.39 bring-up (rootless baseline)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [work/marble-6.18-port-20261224]
+    paths:
+      - ".github/workflows/build-marble-618.yml"
+      - "ports/marble-6.18/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marble-618-baseline
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      SOURCE_DATE_EPOCH: "1798060800"
+      TZ: UTC
+      LC_ALL: C
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned AMD 6.18 source
+        uses: actions/checkout@v4
+        with:
+          repository: AMD178B/Marble-6.18-Porting
+          ref: e72c0d597ffdaee6a051e03cc304045e207c0281
+          path: amd-618
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cmake flex g++ gcc-aarch64-linux-gnu \
+            git libdw-dev libelf-dev liblz4-tool libncurses-dev libssl-dev \
+            libzstd-dev lld llvm clang libclang-dev pahole python3 qemu-user-static \
+            rsync zlib1g-dev zstd
+          rustup toolchain install 1.93.1 --profile minimal
+          rustup default 1.93.1
+          rustup component add rust-src --toolchain 1.93.1
+          rustc --version
+          clang --version
+
+      - name: Verify and materialize pinned 6.18 source
+        working-directory: amd-618
+        run: |
+          set -euxo pipefail
+          sha256sum -c SHA256SUMS
+          python3 prepare.py "$RUNNER_TEMP/marble-src"
+          python3 tests/test-u.py
+          C="$RUNNER_TEMP/marble-src/common" X="$(mktemp -d)" python3 tests/test-v325.py
+
+      - name: Configure and build 4K kernel baseline
+        working-directory: \${{ runner.temp }}/marble-src
+        run: |
+          set -euxo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          export LIBCLANG_PATH="$(find /usr/lib -name 'libclang.so*' -o -name 'libclang-*.so*' | head -n1)"
+          export RUST_LIB_SRC="$HOME/.rustup/toolchains/1.93.1-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library"
+          o="$PWD/out/rootless/diag-v3.25"
+          mkdir -p "$o"
+          cp diag-v3.25.config "$o/.config"
+          make -C common O="$o" ARCH=arm64 LLVM=1 olddefconfig
+          grep -qx CONFIG_ARM64_4K_PAGES=y "$o/.config"
+          grep -qx CONFIG_MODULES=y "$o/.config"
+          ! grep -q '^CONFIG_KSU=y' "$o/.config"
+          make -C common O="$o" ARCH=arm64 LLVM=1 -j"$(nproc)" Image vmlinux marble/ukee.dtb marble/marble-sm7475-pm8008-diag.dtbo
+          cp "$o/.config" "$RUNNER_TEMP/marble-618.config"
+
+      - name: Build all rootless external module batches
+        working-directory: \${{ runner.temp }}/marble-src
+        run: |
+          set -euxo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          export LIBCLANG_PATH="$(find /usr/lib -name 'libclang.so*' -o -name 'libclang-*.so*' | head -n1)"
+          export RUST_LIB_SRC="$HOME/.rustup/toolchains/1.93.1-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library"
+          MARBLE_OOT=diag-clean python3 -u build.py rootless
+
+      - name: Collect diagnostic outputs (not flashable)
+        if: always()
+        working-directory: \${{ runner.temp }}/marble-src
+        run: |
+          set +e
+          root="$PWD/out/rootless/diag-v3.25"
+          dest="$RUNNER_TEMP/marble-618-artifacts"
+          mkdir -p "$dest"
+          cp "$root/.config" "$root/Module.symvers" "$root/System.map" "$root/vmlinux" "$dest/" 2>/dev/null
+          cp "$root/arch/arm64/boot/Image" "$dest/" 2>/dev/null
+          find "$root" -type f \( -name '*.dtb' -o -name '*.dtbo' \) -print0 | tar --null -T - -I 'zstd -3' -cf "$dest/device-trees.tar.zst"
+          find "$root" -name '*.ko' -print0 | tar --null -T - -I 'zstd -3' -cf "$dest/modules.tar.zst"
+          find logs -type f -print0 | tar --null -T - -I 'zstd -3' -cf "$dest/build-logs.tar.zst" 2>/dev/null
+          echo "Diagnostic artifact only. Not a flashable ZIP." > "$dest/NOT_FLASHABLE.txt"
+          find "$dest" -type f -print0 | sort -z | xargs -0 sha256sum > "$dest/SHA256SUMS"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: marble-618-rootless-diagnostic-\${{ github.sha }}
+          path: \${{ runner.temp }}/marble-618-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 0
