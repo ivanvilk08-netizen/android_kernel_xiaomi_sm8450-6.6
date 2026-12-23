@@ -79,10 +79,11 @@ resize_vendor() {
     test "$want_vendor" -gt 0 && test "$((want_vendor % 4096))" = 0 ||
         fail "Invalid target vendor size"
     if test "$mode" = install; then
-        if test "$staged_mode" != overwrite-vendor; then
-            test "$want_vendor" = "$current" || fail "Unexpected vendor resize outside overwrite mode"
-            return 0
-        fi
+        case "$staged_mode" in
+            overwrite-vendor|full) ;;
+            *) test "$want_vendor" = "$current" || fail "Unexpected vendor resize outside a verified donor mode"
+               return 0 ;;
+        esac
         actual=$(stat -c %s "$storage_stage/vendor.img") || fail "Cannot measure staged vendor"
         test "$actual" = "$want_vendor" || fail "Staged vendor length mismatch"
         if test "$want_vendor" -eq "$current"; then return 0; fi
@@ -433,7 +434,7 @@ def vendor_donor_size(image_size, current_limit, dlkm_growth, descriptor):
 '''
     vendor_new = '''                recipes.fs_stage(components, base, actions, output, "mkfs.erofs", "vendor",
                                  target("vendor"), local_updates=local)
-        if mode == "overwrite-vendor":
+        if mode in ("overwrite-vendor", "full"):
             if hdr.flags != 3 or not replace_module_sets:
                 raise ValueError("Vendor space reclamation requires the verified AVB-disabled module-replacement path")
             vendor_raw = target("vendor").stat().st_size
@@ -449,7 +450,7 @@ def vendor_donor_size(image_size, current_limit, dlkm_growth, descriptor):
     print(f'vendor_dlkm EROFS={raw_length} current={original_dlkm_limit} staged={limits["vendor_dlkm"]}', flush=True)'''
     new_dlkm_end = '''    if limits["vendor_dlkm"] > config["dlkm_max"]:
         raise ValueError("Rebuilt vendor_dlkm exceeds this package's verified capacity")
-    if mode == "overwrite-vendor":
+    if mode in ("overwrite-vendor", "full"):
         dlkm_growth = max(0, limits["vendor_dlkm"] - original_dlkm_limit)
         vendor_target = vendor_donor_size(vendor_raw, vendor_original, dlkm_growth, vendor_descriptor)
         limits["vendor"] = vendor_target
@@ -556,8 +557,11 @@ def test_runtime_helpers(stage_bytes, source_zip):
         raise SystemExit("Vendor donor did not reclaim only the rounded DLKM shortfall")
     if size_ns["vendor_donor_size"](3 * (1 << 20), 16 * (1 << 20), 0, TestDescriptor()) != 16 * (1 << 20):
         raise SystemExit("Vendor was shrunk when DLKM already fit")
-    if 'return "overwrite-vendor"' not in stage_bytes.decode("utf-8"):
+    staged_source = stage_bytes.decode("utf-8")
+    if 'return "overwrite-vendor"' not in staged_source:
         raise SystemExit("Universal overwrite no longer stages vendor as an LP donor")
+    if 'if mode in ("overwrite-vendor", "full"):' not in staged_source:
+        raise SystemExit("Full 5.10-to-6.6 install does not stage vendor as a verified LP donor")
     # Exercise a valid multi-overlay DTBO layout that was previously rejected.
     compat_src = source_zip.read("stage/compat.py").decode("utf-8")
     ctree = ast.parse(compat_src)
