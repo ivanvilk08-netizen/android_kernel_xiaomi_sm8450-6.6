@@ -3,7 +3,7 @@ name: Marble Universal ROM Ports Package
 on:
   push:
     branches:
-      - work/marble-universal-ports-r5.4.2-full-donor-20261223
+      - work/marble-universal-ports-r5.4.3-full-donor-20261223
     paths:
       - ".github/scripts/build_universal_package.py"
       - ".github/scripts/embed_universal_dtbo.py"
@@ -105,13 +105,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="marble-6.6.165-universal-ports-skyward-r5.4.2-full-donor-fit"
+          tag="marble-6.6.165-universal-ports-skyward-r5.4.3-full-donor-fit"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release tag already exists; refusing to overwrite it."
             exit 1
           fi
           cat > release-notes.md <<'EOF'
-          ## Marble 6.6.165 — adaptive ROM-port package (r5.4.2)
+          ## Marble 6.6.165 — adaptive ROM-port package (r5.4.3)
 
           - Target: POCO F5 / Redmi K60 (marble / marblein only).
           - Nova (KernelSU/KPM) and Rootless variants.
@@ -126,5 +126,5 @@ jobs:
           EOF
           gh release create "$tag" \
             Marble-6.6.165-Marble-Universal-Ports-Skyward.zip \
-            --title "Marble 6.6.165 Universal ROM Ports Skyward r5.4.2 full-install donor fix" \
+            --title "Marble 6.6.165 Universal ROM Ports Skyward r5.4.3 full-install donor fix" \
             --notes-file release-notes.md
