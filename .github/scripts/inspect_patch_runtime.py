@@ -32,7 +32,14 @@ def main():
                     if any(k in line.lower() for k in ("work=", "mktemp", "zipfile", "zipstore", "unzip", "tmpdir", "runtime")):
                         print(f"{n:5}: {line[:400]}")
             if i.filename == "META-INF/com/google/android/update-binary":
-                lines = z.read(i).decode("utf-8", "replace").splitlines()
+                binary = z.read(i)
+                import tempfile, subprocess
+                with tempfile.NamedTemporaryFile() as tmp:
+                    tmp.write(binary); tmp.flush()
+                    result = subprocess.run(["file", tmp.name], capture_output=True, text=True)
+                    print(f"UPDATE_BINARY_FILE_TYPE={result.stdout.strip()}")
+                print(f"UPDATE_BINARY_MAGIC={binary[:32].hex()}")
+                lines = binary.decode("utf-8", "replace").splitlines()
                 print("\\nUPDATE_BINARY_WORKSPACE_SETUP:")
                 for n, line in enumerate(lines, 1):
                     if any(k in line.lower() for k in ("work", "tmpdir", "mktemp", "writable", "exec", "install.sh")):
