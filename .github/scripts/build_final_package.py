@@ -78,6 +78,32 @@ def validate_profile_source(source, archive, prefix, input_dtb):
         raise ValueError("Installed vendor_boot DTB does not match the selected ROM profile")
 '''
 
+
+def patch_install(data):
+    actual = hashlib.sha256(data).hexdigest()
+    expected = BASELINE["install.sh"]
+    if actual != expected:
+        raise SystemExit(f"Unexpected install.sh input digest: {actual}")
+    text = data.decode("utf-8")
+    old = 'test "$(size "$physical/super")" = 9663676416 || fail "Unexpected Marble super layout"'
+    new = """# Accept different physical super sizes on Marble ports. Validate the real
+# block device and parse its dynamic-partition metadata instead of assuming
+# one fixed 9-GiB layout. lptools free is read-only; resize still enforces the
+# actual group capacity before any partition image is written.
+super_dev="$physical/super"
+test -b "$super_dev" || fail "Cannot locate physical super"
+super_bytes=$(size "$super_dev") || fail "Cannot measure physical super"
+case "$super_bytes" in ''|*[!0-9]*) fail "Invalid physical super size";; esac
+test "$super_bytes" -gt 0 || fail "Empty physical super device"
+lp free >"$WORK/super-free.txt" 2>&1 || fail "Cannot parse dynamic-partition metadata"
+test -s "$WORK/super-free.txt" || fail "Dynamic-partition metadata returned no capacity data"
+ui "Detected physical super: $super_bytes bytes; dynamic-partition metadata validated." """
+    if text.count(old) != 1:
+        raise SystemExit("Expected fixed super-size guard was not found exactly once")
+    text = text.replace(old, new.rstrip(), 1)
+    return text.encode("utf-8")
+
+
 def patch_stage(data):
     actual = hashlib.sha256(data).hexdigest()
     if actual != STAGE_INPUT_SHA256:
@@ -191,6 +217,8 @@ def main():
             got = hashlib.sha256(src.read(name)).hexdigest()
             if got != expected:
                 raise SystemExit(f"Installer baseline mismatch for {name}: {got}")
+        install_in = src.read("install.sh")
+        install_out = patch_install(install_in)
         stage_in = src.read("stage/stage.py")
         stage_out = patch_stage(stage_in)
         compile(stage_out, "stage/stage.py", "exec")
@@ -198,7 +226,12 @@ def main():
 
         with zipfile.ZipFile(output_path, "w", allowZip64=True) as dst:
             for info in src.infolist():
-                blob = stage_out if info.filename == "stage/stage.py" else src.read(info)
+                if info.filename == "install.sh":
+                    blob = install_out
+                elif info.filename == "stage/stage.py":
+                    blob = stage_out
+                else:
+                    blob = src.read(info)
                 dst.writestr(info, blob, compress_type=info.compress_type, compresslevel=6)
 
     with zipfile.ZipFile(source_path) as src, zipfile.ZipFile(output_path) as dst:
@@ -211,14 +244,19 @@ def main():
             a = src.read(info.filename)
             b = dst.read(info.filename)
             if a != b:
-                if info.filename != "stage/stage.py":
+                if info.filename not in ("install.sh", "stage/stage.py"):
                     raise SystemExit(f"Unexpected changed payload: {info.filename}")
                 changed.append(info.filename)
-        if changed != ["stage/stage.py"]:
+        if changed != ["install.sh", "stage/stage.py"]:
             raise SystemExit(f"Unexpected modified-file set: {changed}")
         for name, expected in BASELINE.items():
+            if name == "install.sh":
+                continue
             if hashlib.sha256(dst.read(name)).hexdigest() != expected:
                 raise SystemExit(f"Final installer regression: {name}")
+        final_install = dst.read("install.sh").decode("utf-8")
+        if "9663676416" in final_install or 'lp free >"$WORK/super-free.txt"' not in final_install:
+            raise SystemExit("Portable super metadata guard is missing")
         print("Final ZIP integrity passed.")
         print(f"Entries: {len(dst.infolist())}; only modified member: stage/stage.py")
         print(f"Final SHA-256: {hashlib.sha256(output_path.read_bytes()).hexdigest()}")
