@@ -79,3 +79,9 @@ The 6.6 build lock also references the older `builtin-new` Nova revision
 the current official `main` source instead (`4d2be920...`); it does not reuse
 the 6.6 Kbuild, SUSFS patch or module artifacts. The exact commit and version
 are recorded in the generated build manifest.
+
+
+The pinned SukiSU source is the current `main` snapshot at commit
+`4d2be92086794b33afad813e7e032dab99a97623`, on the v3.0.0 version line. It
+is not the v3.0.0 release tag object itself. This distinction is kept in the
+generated source manifest so the build remains reproducible.

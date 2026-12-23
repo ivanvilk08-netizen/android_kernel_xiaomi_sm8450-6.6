@@ -85,12 +85,12 @@ def main() -> None:
         if not (dest / item).is_file():
             fail(f"pinned SukiSU source missing {item}")
     (workspace / "SUKISU-NOVA-SOURCE.txt").write_text(
-        f"repository=https://github.com/SukiSU-Nova/SukiSU-Nova\ntag={PINNED_TAG}\n"
-        f"commit={PINNED_COMMIT}\nkernel_source=kernel/\n"
+        f"repository=https://github.com/SukiSU-Nova/SukiSU-Nova\nrelease_line={PINNED_VERSION_LINE}\n"
+        f"ref=main\\ncommit={PINNED_COMMIT}\nkernel_source=kernel/\n"
         "version_scheme=30000 + git rev-list --count HEAD + 996\n"
         f"build_version_full=v3.0.0-{actual[:8]}@main\nnetwork_version_lookup=disabled\n"
     )
-    print(f"PASS: SukiSU-Nova {PINNED_TAG} pinned at {actual}")
+    print(f"PASS: SukiSU-Nova {PINNED_VERSION_LINE} pinned at {actual}")
     print("PASS: Kconfig/Makefile wired once; network version lookup removed")
     print("PASS: separate rootless/nova output variants")
 
