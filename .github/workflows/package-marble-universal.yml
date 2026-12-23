@@ -6,6 +6,7 @@ on:
       - work/marble-universal-ports-r5.4.2-full-donor-20261223
     paths:
       - ".github/scripts/build_universal_package.py"
+      - ".github/scripts/inspect_patch_runtime.py"
       - ".github/scripts/embed_universal_dtbo.py"
       - ".github/workflows/package-marble-universal.yml"
   workflow_dispatch:
