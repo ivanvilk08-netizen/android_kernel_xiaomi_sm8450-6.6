@@ -38,12 +38,38 @@ jobs:
             'Marble-6.6.165-HyperT-OS4.0.6-Skyward-fullfix.zip' > source.zip
           echo "bbe2d03796895841f2c9d78d073940e39c062d962c65aee2e3d89385927d2262  source.zip" | sha256sum -c -
 
+      - name: Install host EROFS validation tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y erofs-utils
+
       - name: Build adaptive universal-port ZIP and run compatibility tests
         run: |
           set -euo pipefail
           python3 .github/scripts/build_universal_package.py \
             --source source.zip \
             --output Marble-6.6.165-Marble-Universal-Ports-Skyward.zip
+
+          # Exercise the exact EROFS feature combination on the CI kernel.
+          # The installer still mounts and inventories the real image before writes.
+          tmp=$(mktemp -d)
+          trap 'sudo umount "$tmp/mnt" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+          mkdir -p "$tmp/src" "$tmp/mnt"
+          python3 - "$tmp/src" <<'PY'
+          import pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          for i in range(96):
+              (root / f"module-{i:03}.ko").write_bytes(
+                  (bytes([i]) * (2048 + i * 137)) + b"MARBLE-EROFS-SMOKE" * 17)
+          PY
+          mkfs.erofs --quiet -zlz4hc,level=12 -C65536 -Efragments,dedupe \
+            "$tmp/vendor_dlkm.img" "$tmp/src"
+          sudo mount -t erofs -o loop,ro,nosuid,nodev,noexec \
+            "$tmp/vendor_dlkm.img" "$tmp/mnt"
+          diff -qr "$tmp/src" "$tmp/mnt"
+          sudo umount "$tmp/mnt"
+          echo "EROFS fragments mount/inventory smoke test passed."
 
       - name: Embed the published known-good DTBO for all other ROM ports
         run: |
@@ -79,7 +105,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="marble-6.6.165-universal-ports-skyward-r5.1-fragment-fit"
+          tag="marble-6.6.165-universal-ports-skyward-r5.2-fragments-fit"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release tag already exists; refusing to overwrite it."
             exit 1
@@ -92,12 +118,12 @@ jobs:
           - Exact DTBO/DTB profiles retained for HyperT OS 4.0.6 and HyperOS 2.0.215.
           - For other ROM ports, the installer uses the embedded, SHA-256-pinned known-good Marble DTBO from the Full Fix release and preserves the installed vendor_boot DTB.
           - Existing Skyward installer, backup/restore, recovery, partition checks, and write-readback flow are unchanged byte-for-byte.
-          - `vendor_dlkm` is rebuilt with LZ4HC level 12, 64 KiB EROFS physical clusters, all-fragments packing and build-time deduplication to reduce its footprint; the completed image is mounted and fully inventoried before any partition write. If it still exceeds available partition capacity, the installer retains its verified backup/restore and no-write-on-resize-failure safeguards.\n          - AVB verification-disabled ports (top-level vbmeta flag 0x2 or 0x3) are handled according to libavb semantics: descriptors are not treated as active constraints, and the installed vbmeta is preserved byte-for-byte after independent staging checks.
+          - `vendor_dlkm` is rebuilt with LZ4HC level 12, 64 KiB EROFS physical clusters, standard EROFS fragments (not all-fragments) and build-time deduplication to reduce its footprint; CI mounts a synthetic image using the same feature flags, and the installer mounts and fully inventories the real image before any partition write. If it still exceeds available partition capacity, the installer retains its verified backup/restore and no-write-on-resize-failure safeguards.\n          - AVB verification-disabled ports (top-level vbmeta flag 0x2 or 0x3) are handled according to libavb semantics: descriptors are not treated as active constraints, and the installed vbmeta is preserved byte-for-byte after independent staging checks.
           - AVB-enabled ports retain strict descriptor, chain, image-size, and module/vendor compatibility checks. Unsupported layouts are rejected before writes.
           - Archive integrity, embedded DTBO structure, AVB policy regression tests and installer syntax checks passed. Device flashing/runtime boot has not been tested. HyperOS 3.0.318.0 still requires on-device validation.
           - HyperOS 4.0.8 ports using HyperOS 3.0.2 blobs, HyperOS 4.0.0.24, and Evolution X 12.5 still require validation against their actual boot/vendor_boot/vendor/DTBO images before being marked individually certified.
           EOF
           gh release create "$tag" \
             Marble-6.6.165-Marble-Universal-Ports-Skyward.zip \
-            --title "Marble 6.6.165 Universal ROM Ports Skyward r5.1 fragment fit" \
+            --title "Marble 6.6.165 Universal ROM Ports Skyward r5.2 fragments fit" \
             --notes-file release-notes.md
