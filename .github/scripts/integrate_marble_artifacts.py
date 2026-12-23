@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Package verified AMD Marble Image/modules into the existing Skyward ZIP."""
+"""Package verified AMD Image/modules with guarded Marble ROM-port support."""
 import argparse, collections, csv, gzip, hashlib, io, json, re, shutil, subprocess, tarfile, tempfile, zipfile
 from pathlib import Path, PurePosixPath
+from patch_marble_port_support import patch_stage, test_stage
 
 BASE_SHA = '7e71445a0d782a479ce65478a342cd55a1c49c7c0e287ee5cbc85aa6cb281bbe'
 KREL = '6.6.165-4k-marble-r1'
@@ -22,7 +23,6 @@ BASELINE = {
  'stage/standby.py':'1e3d71b7367ee6223f205bfa314a721b4093c19d418b8a70f090bf4d24e862e0',
  'stage/compat.py':'d11b9b2d3c5808799cc52a23ab2b98497cf6fab8e6c4145169efe718844785a6',
  'stage/module_deps.py':'66ecfa99df118379636689704c04dd9d7b12e43b96b939cd61af5c2c2ecbbf96',
- 'stage/stage.py':'702dc60f616fea6cf250294b5ba68b630cc39e6356df71eadb7a9fbe3bdc1522',
  'recovery/skyward-v4':'726f0cbf6c30bf144968c5fc0ff4a9c54c9085b6597e99cda23af165a12f5ad5',
  'recovery/skyward-avb-footer':'0173aadedb6073e1ecd4aa2a115b48b5c312799293c81360f95977bb762ade3d',
 }
@@ -166,6 +166,7 @@ def main():
  if sha(nova['dtbo'])!=sha(root['dtbo']): raise SystemExit('Nova/Rootless DTBO differ')
  with zipfile.ZipFile(io.BytesIO(srcbytes)) as source:
   if source.testzip(): raise SystemExit('Source ZIP corrupt')
+  stage_bytes=patch_stage(source.read('stage/stage.py')); test_stage(stage_bytes)
   names=[i.filename for i in source.infolist()]
   if len(names)!=len(set(names)) or any(n.startswith('/') or '..' in PurePosixPath(n).parts for n in names): raise SystemExit('Unsafe or duplicate ZIP paths')
   for n,h in BASELINE.items():
@@ -182,7 +183,7 @@ def main():
    bind=profile['run50836339879']
    for name,art in [('nova',nova),('rootless',root)]:
     image,comp,layout,_,_,_=results[name]; bind[name]={'cert':sha(art['cert']),'components':sha(comp),'dtb':bind[name]['dtb'],'image':sha(image),'layout':sha(layout)}
-   repl={'kernels/nova':results['nova'][0],'kernels/rootless':results['rootless'][0],'payload/nova/components.zip':results['nova'][1],'payload/rootless/components.zip':results['rootless'][1],'payload/nova/module-layout.json':results['nova'][2],'payload/rootless/module-layout.json':results['rootless'][2],'profile.json':(json.dumps(profile,sort_keys=True,indent=2)+'\n').encode()}
+   repl={'kernels/nova':results['nova'][0],'kernels/rootless':results['rootless'][0],'payload/nova/components.zip':results['nova'][1],'payload/rootless/components.zip':results['rootless'][1],'payload/nova/module-layout.json':results['nova'][2],'payload/rootless/module-layout.json':results['rootless'][2],'profile.json':(json.dumps(profile,sort_keys=True,indent=2)+'\n').encode(),'stage/stage.py':stage_bytes}
    a.output.parent.mkdir(parents=True,exist_ok=True)
    with tempfile.TemporaryDirectory() as td2:
     rootdir=Path(td2)
@@ -192,12 +193,13 @@ def main():
     subprocess.run(['zip','-q','-u','-X',str(a.output),'kernels/nova','kernels/rootless'],cwd=rootdir,check=True)
     subprocess.run(['zip','-q','-u','-X','-0',str(a.output),'payload/nova/components.zip','payload/rootless/components.zip'],cwd=rootdir,check=True)
     subprocess.run(['zip','-q','-u','-X',str(a.output),'payload/nova/module-layout.json','payload/rootless/module-layout.json','profile.json'],cwd=rootdir,check=True)
+    subprocess.run(['zip','-q','-u','-X',str(a.output),'stage/stage.py'],cwd=rootdir,check=True)
     subprocess.run(['zip','-T',str(a.output)],check=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
  with zipfile.ZipFile(a.output) as final, zipfile.ZipFile(a.source) as original:
   fn=[i.filename for i in final.infolist()]
   if len(fn)!=len(set(fn)): raise SystemExit('Final ZIP has duplicate paths')
   changed=[i.filename for i in original.infolist() if (lambda j:i.CRC!=j.CRC or i.file_size!=j.file_size)(final.getinfo(i.filename))]
-  allowed={'kernels/nova','kernels/rootless','payload/nova/components.zip','payload/rootless/components.zip','payload/nova/module-layout.json','payload/rootless/module-layout.json','profile.json'}
+  allowed={'kernels/nova','kernels/rootless','payload/nova/components.zip','payload/rootless/components.zip','payload/nova/module-layout.json','payload/rootless/module-layout.json','profile.json','stage/stage.py'}
   required={'profile.json','payload/nova/components.zip','payload/rootless/components.zip','payload/nova/module-layout.json','payload/rootless/module-layout.json'}
   if not set(changed)<=allowed or not required<=set(changed): raise SystemExit('Unexpected package changes: '+str(changed))
   for n,h in BASELINE.items():
@@ -205,5 +207,5 @@ def main():
   prof=json.loads(final.read('profile.json')); bind=prof['run50836339879']
   for v in ('nova','rootless'):
    if sha(final.read(f'kernels/{v}'))!=bind[v]['image'] or sha(final.read(f'payload/{v}/components.zip'))!=bind[v]['components'] or sha(final.read(f'payload/{v}/module-layout.json'))!=bind[v]['layout']: raise SystemExit(v+' profile binding mismatch')
- print('FINAL_ZIP_OK'); print('Changed:',', '.join(sorted(changed))); print('SHA256:',sha(a.output.read_bytes())); print('Size:',a.output.stat().st_size); print('Both variants have identical module/dependency/CRC sets; AMD KMI/signature checks passed before packaging.'); print('Installer, Recovery, stage runtime and original HyperT DTBO remain unchanged.')
+ print('FINAL_ZIP_OK'); print('Changed:',', '.join(sorted(changed))); print('SHA256:',sha(a.output.read_bytes())); print('Size:',a.output.stat().st_size); print('Both variants have identical module/dependency/CRC sets; AMD KMI/signature checks passed before packaging.'); print('install.sh, Recovery, and known profile payloads remain unchanged; guarded generic Marble-port staging is enabled.')
 if __name__=='__main__': main()
