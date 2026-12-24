@@ -157,6 +157,8 @@ if fn.count("clk_disable_unprepare(ice->iface_clk);") != 1:
 path.write_text(source[:start] + fn + source[end:])
 print("ICE resume cleanup applied: iface_clk then core_clk")
 PY
+# Trace each post-overlay assertion so CI identifies the exact missing marker.
+set -x
 # The pinned AMD drivers.patch already contains every hunk from
 # platform-waipio.patch. Re-applying it here is a duplicate and fails because
 # those exact files have already been updated by drivers.patch. Verify the
