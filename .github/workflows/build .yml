@@ -1,5 +1,8 @@
 name: Build Marble Kernel 6.6
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [seventeen]
+  workflow_dispatch:
 
 jobs:
   build:
