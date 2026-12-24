@@ -9,6 +9,7 @@ on:
       - ".github/scripts/apply_amd_marble_overlay.py"
       - "patches/kernel/ice-resume-clock-cleanup.patch"
       - "patches/kernel/ufs-resume-rollback.patch"
+      - "patches/kernel/ufs-vreg-cleanup.patch"
   workflow_dispatch:
 
 permissions:
@@ -78,7 +79,7 @@ jobs:
             gcc-aarch64-linux-gnu kmod libelf-dev libssl-dev libdw-dev liblz4-tool libzstd-dev pahole \
             zlib1g-dev zstd rsync libncurses-dev jq python3 python3-cryptography openssl
 
-      - name: Apply reviewed AMD Marble overlay and advance locked module snapshot
+      - name: Apply reviewed AMD Marble overlay and preserve pinned module base
         working-directory: amd
         run: |
           set -euo pipefail
