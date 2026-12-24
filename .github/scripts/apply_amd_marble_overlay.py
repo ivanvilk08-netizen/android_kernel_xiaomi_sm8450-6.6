@@ -130,28 +130,28 @@ mid = source.index("static int ufs_qcom_disable_vreg(", start)
 end = source.index("static int ufs_qcom_mod_min_cpufreq(", mid)
 enable = source[start:mid]
 disable = source[mid:end]
-old_decl = "\\tint ret = 0;"
+tab, nl, slash = chr(9), chr(10), chr(92)
+old_decl = tab + "int ret = 0;"
 if enable.count(old_decl) != 1:
     raise SystemExit("UFS enable_vreg declaration changed; refusing fuzzy edit")
-enable = enable.replace(old_decl, "\\tint ret = 0, load_err;", 1)
-old_enable = "\\tret = regulator_enable(vreg->reg);\\n\\tif (ret)\\n\\t\\tgoto out;"
-new_enable = ("\\tret = regulator_enable(vreg->reg);\\n"
-              "\\tif (ret) {\\n"
-              "\\t\\tload_err = ufs_qcom_config_vreg(dev, vreg, false);\\n"
-              "\\t\\tif (load_err)\\n"
-              "\\t\\t\\tdev_err(dev, \\"failed to clear regulator load after enable error: %d\\\\n\\",\\n"
-              "\\t\\t\\t\\tload_err);\\n"
-              "\\t\\tgoto out;\\n"
-              "\\t}")
+enable = enable.replace(old_decl, tab + "int ret = 0, load_err;", 1)
+old_enable = (tab + "ret = regulator_enable(vreg->reg);" + nl +
+              tab + "if (ret)" + nl + tab + tab + "goto out;")
+new_enable = (tab + "ret = regulator_enable(vreg->reg);" + nl +
+              tab + "if (ret) {" + nl +
+              tab + tab + "load_err = ufs_qcom_config_vreg(dev, vreg, false);" + nl +
+              tab + tab + "if (load_err)" + nl +
+              tab + tab + tab + 'dev_err(dev, "failed to clear regulator load after enable error: %d' + slash + 'n",' + nl +
+              tab + tab + tab + "load_err);" + nl +
+              tab + tab + "goto out;" + nl + tab + "}")
 if enable.count(old_enable) != 1:
     raise SystemExit("UFS regulator_enable block changed; refusing fuzzy edit")
 enable = enable.replace(old_enable, new_enable, 1)
-old_disable = ("\\tret = ufs_qcom_config_vreg(dev, vreg, false);\\n"
-               "\\tif (ret)\\n"
-               "\\t\\tgoto out;\\n\\n"
-               "\\tvreg->enabled = false;")
-new_disable = ("\\tvreg->enabled = false;\\n"
-               "\\tret = ufs_qcom_config_vreg(dev, vreg, false);")
+old_disable = (tab + "ret = ufs_qcom_config_vreg(dev, vreg, false);" + nl +
+               tab + "if (ret)" + nl + tab + tab + "goto out;" + nl + nl +
+               tab + "vreg->enabled = false;")
+new_disable = (tab + "vreg->enabled = false;" + nl +
+               tab + "ret = ufs_qcom_config_vreg(dev, vreg, false);")
 if disable.count(old_disable) != 1:
     raise SystemExit("UFS disable_vreg block changed; refusing fuzzy edit")
 disable = disable.replace(old_disable, new_disable, 1)
