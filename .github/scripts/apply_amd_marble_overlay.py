@@ -78,7 +78,7 @@ def main():
     if script.count(anchor) != 1:
         raise SystemExit("ThinLTO checksum insertion point changed")
     script = script.replace(anchor, anchor + INSERT, 1)
-    history_anchor = 'git -C modules apply --3way "$repo/patches/thinlto/drivers.patch"\n'
+    history_anchor = 'git -C modules apply "$repo/patches/thinlto/drivers.patch"\n'
     history_step = (
         'git -C modules fetch --unshallow --no-tags "$(lock vendor_modules url)" '
         '"refs/heads/$(lock vendor_modules branch)"\n'
@@ -86,7 +86,7 @@ def main():
         'git -C modules merge-base --is-ancestor "' + MODULE_BASE + '" HEAD\n'
     )
     if script.count(history_anchor) != 1:
-        raise SystemExit("ThinLTO three-way apply insertion point changed")
+        raise SystemExit("ThinLTO drivers apply insertion point changed")
     script = script.replace(history_anchor, history_step + history_anchor, 1)
     checksum_anchor = 'sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"\n'
     checksum_dump = (
