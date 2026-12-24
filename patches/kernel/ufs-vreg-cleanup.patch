@@ -8,11 +8,14 @@ the regulator is still enabled.
 
 ---
  drivers/ufs/host/ufs-qcom.c | 9 ++++++---
- 1 file changed, 6 insertions(+), 3 deletions(-)
+ 1 file changed, 7 insertions(+), 4 deletions(-)
 
 diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
 --- a/drivers/ufs/host/ufs-qcom.c
 +++ b/drivers/ufs/host/ufs-qcom.c
+@@
+-	int ret = 0;
++	int ret = 0, load_err;
 @@
 -	ret = regulator_enable(vreg->reg);
 -	if (ret)
