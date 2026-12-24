@@ -154,6 +154,19 @@ jobs:
             vermagic="$(modinfo -F vermagic "$module" | awk '{print $1}')"
             test "$vermagic" = "$krel" || { echo "vermagic mismatch: $module ($vermagic != $krel)"; exit 1; }
           done
+          sign_tool="$PWD/out/nova/diag-v3.25/scripts/sign-file"
+          sign_key="$PWD/out/nova/diag-v3.25/certs/signing_key.pem"
+          sign_cert="$PWD/out/nova/diag-v3.25/certs/signing_key.x509"
+          test -x "$sign_tool"
+          test -s "$sign_key"
+          test -s "$sign_cert"
+          find out/nova/diag-v3.25 -name '*.ko' -type f -print0 | while IFS= read -r -d '' module; do
+            if [ -z "$(modinfo -F signer "$module" 2>/dev/null)" ]; then
+              "$sign_tool" sha1 "$sign_key" "$sign_cert" "$module"
+            fi
+            test -n "$(modinfo -F signer "$module")" || { echo "unsigned module: $module"; exit 1; }
+            test "$(modinfo -F sig_hashalgo "$module")" = sha1 || { echo "wrong module signature hash: $module"; exit 1; }
+          done
 
       - name: Collect diagnostic outputs (not flashable)
         if: always()
