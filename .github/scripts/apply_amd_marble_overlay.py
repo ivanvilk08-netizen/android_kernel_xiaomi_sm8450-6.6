@@ -205,7 +205,7 @@ grep -q 'device_create(als_class, NULL, als_devt, NULL, "light_events")' modules
 grep -q 'sde_sixzone_blob_len_valid' modules/qcom/opensource/display-drivers/msm/sde/sde_color_processing.c
 grep -q 'cstate->cwb_enc_mask' modules/qcom/opensource/display-drivers/msm/sde/sde_encoder_phys_wb.c
 grep -q 'CONFIG_QCOM_MDT_LOADER' modules/qcom/opensource/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa.c
-grep -q 'CONFIG_ARM_SMMU' modules/pinctrl/pinctrl-waipio.c
+grep -q 'CONFIG_QCOM_TLMM_VM_IRQCHIP' modules/pinctrl/pinctrl-waipio.c
 grep -q 'MARBLE_LEGACY_ALS' modules/qcom/opensource/display-drivers/msm/Kbuild
 grep -q 'dsi_display_legacy_als.o' modules/qcom/opensource/display-drivers/msm/Kbuild
 grep -q 'dsi_legacy_als_notify(display, state, value)' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_mi.c
