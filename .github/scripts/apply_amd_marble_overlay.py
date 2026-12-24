@@ -197,7 +197,7 @@ for name in (
 ):
     path = Path("modules/qcom/opensource/display-drivers/msm/dsi") / name
     data = path.read_bytes()
-    path.write_bytes(data.rstrip(b"\\n") + b"\\n")
+    path.write_bytes(data.rstrip(b"\n") + b"\n")
 PY
 # drivers.patch already creates the legacy /dev/light_events node; don't
 # reapply the private-light-events hunk over the already-correct source.
