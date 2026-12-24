@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: [PATCH] soc: qcom: ice: unwind both clocks after resume BIST failure
+
+The Marble UFS resume fix propagates ICE BIST failures to the UFS core.
+When ICE manages its clocks, qcom_ice_resume() enables core_clk followed
+by iface_clk. If the BIST then fails, unwind both clocks in reverse order.
+Leaving iface_clk enabled leaks a clock reference on every failed resume
+and can prevent the ICE block from returning to its low-power state.
+
+Do not change the externally managed clock path.
+
+---
+ drivers/soc/qcom/ice.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/soc/qcom/ice.c b/drivers/soc/qcom/ice.c
+index 0000000..0000000 100644
+--- a/drivers/soc/qcom/ice.c
++++ b/drivers/soc/qcom/ice.c
+@@ -332,7 +332,12 @@ int qcom_ice_resume(struct qcom_ice *ice)
+ 
+ 	qcom_ice_enable_standard_mode(ice);
+ 	qcom_ice_hwkm_init(ice);
+-	return qcom_ice_wait_bist_status(ice);
++	err = qcom_ice_wait_bist_status(ice);
++	if (err && ice->handle_clks) {
++		clk_disable_unprepare(ice->iface_clk);
++		clk_disable_unprepare(ice->core_clk);
++	}
++	return err;
+ }
+ EXPORT_SYMBOL_GPL(qcom_ice_resume);
+-- 
+2.43.0
