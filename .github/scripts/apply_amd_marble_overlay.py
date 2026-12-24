@@ -168,18 +168,21 @@ grep -q 'obj-m := frpc-adsprpc.o cdsp-loader.o' modules/qcom/opensource/dsp-kern
 grep -q 'ifneq ($(CONFIG_ARCH_WAIPIO), y)' modules/qcom/opensource/synx-kernel-v1/msm/Kbuild
 grep -q 'CONFIG_TOUCHSCREEN_GOODIX_BRL=y' modules/qcom/opensource/touch-drivers/config/gki_waipiotouch.conf
 grep -q 'int athdiag_procfs_init(void *scn);' modules/qcom/opensource/wlan/qca-wifi-host-cmn/hif/src/ath_procfs.c
-# Restore the reviewed display fixes that are present in the AMD source tree
-# but are not part of its default source-restore sequence.
-for patch in sixzone-v17.patch cwb-idle.patch; do
-    git -C modules apply --directory=qcom/opensource/display-drivers --check "$repo/patches/drivers/$patch"
-    git -C modules apply --directory=qcom/opensource/display-drivers "$repo/patches/drivers/$patch"
-done
-# This patch is rooted one level above the modules checkout (paths begin
-# with modules/); --directory=.. maps it safely back into this checkout.
-git -C modules apply -p2 --check "$repo/patches/drivers/softdep-source-revision.patch"
-git -C modules apply -p2 "$repo/patches/drivers/softdep-source-revision.patch"
-git -C modules apply --directory=qcom/opensource/display-drivers --check "$repo/patches/drivers/als/display-hooks.patch"
-git -C modules apply --directory=qcom/opensource/display-drivers "$repo/patches/drivers/als/display-hooks.patch"
+# The pinned AMD drivers.patch already carries the reviewed sixzone-v17,
+# CWB idle, and legacy ALS display-hook changes. Replaying their standalone
+# patches after it would duplicate hunks against already-modified files.
+# Validate the resulting source instead of applying the same changes twice.
+grep -q 'sde_sixzone_blob_len_valid' modules/qcom/opensource/display-drivers/msm/sde/sde_color_processing.c
+grep -q 'sde_cwb_prepare_target' modules/qcom/opensource/display-drivers/msm/sde/sde_encoder_phys_wb.c
+grep -q 'cstate->cwb_enc_mask' modules/qcom/opensource/display-drivers/msm/sde/sde_encoder_phys_wb.c
+grep -q 'dsi_legacy_als_notify(display, state, value)' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_mi.c
+grep -q 'MARBLE_LEGACY_ALS' modules/qcom/opensource/display-drivers/msm/Kbuild
+# The AMD drivers patch also carries the IPA and VIDC softdep corrections.
+# The only remaining unique hunk is the guarded Waipio pinctrl softdep.
+grep -q '#if !IS_ENABLED(CONFIG_QCOM_MDT_LOADER)' modules/qcom/opensource/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa.c
+grep -q 'MODULE_SOFTDEP("pre: msm-mmrm");' modules/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_probe.c
+git -C modules apply --include='pinctrl/pinctrl-waipio.c' --check "$repo/patches/drivers/softdep-source-revision.patch"
+git -C modules apply --include='pinctrl/pinctrl-waipio.c' "$repo/patches/drivers/softdep-source-revision.patch"
 install -m 0644 "$repo/patches/drivers/als/dsi_display_legacy_als.c" modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
 install -m 0644 "$repo/patches/drivers/als/dsi_display_legacy_als.h" modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.h
 install -m 0644 "$repo/patches/drivers/als/dsi_display_legacy_als_abi.h" modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als_abi.h
@@ -194,12 +197,11 @@ for name in (
 ):
     path = Path("modules/qcom/opensource/display-drivers/msm/dsi") / name
     data = path.read_bytes()
-    path.write_bytes(data.rstrip(b"\n") + b"\n")
+    path.write_bytes(data.rstrip(b"\\n") + b"\\n")
 PY
-# Preserve the stock /dev/light_events ABI expected by legacy userspace.
-git -C modules apply --directory=qcom/opensource/display-drivers --check "$repo/history/patches/private-light-events.patch"
-git -C modules apply --directory=qcom/opensource/display-drivers "$repo/history/patches/private-light-events.patch"
-grep -q 'light_events' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
+# drivers.patch already creates the legacy /dev/light_events node; don't
+# reapply the private-light-events hunk over the already-correct source.
+grep -q 'device_create(als_class, NULL, als_devt, NULL, "light_events")' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
 grep -q 'sde_sixzone_blob_len_valid' modules/qcom/opensource/display-drivers/msm/sde/sde_color_processing.c
 grep -q 'cstate->cwb_enc_mask' modules/qcom/opensource/display-drivers/msm/sde/sde_encoder_phys_wb.c
 grep -q 'CONFIG_QCOM_MDT_LOADER' modules/qcom/opensource/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa.c
