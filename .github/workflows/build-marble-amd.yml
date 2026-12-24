@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: marble-amd-full-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   kernel:
@@ -113,6 +113,15 @@ jobs:
       - name: Restore pinned sources and AOSP Clang
         working-directory: amd
         run: bash ci/marble-sources.sh
+
+      - name: Upload ThinLTO source checksum diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: marble66-thinlto-source-checksums-${{ matrix.variant }}-${{ github.sha }}
+          path: ${{ runner.temp }}/thinlto-sources.actual.sha256
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Build Image and in-tree modules
         working-directory: amd
