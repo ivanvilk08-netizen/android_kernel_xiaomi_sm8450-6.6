@@ -1,0 +1,54 @@
+name: Marble 68r1 Recovery startup
+on:
+  push:
+    branches: [work/marble-6.6-balanced-tuning-20261224]
+    paths: ['.github/entry68/**', '.github/workflows/marble-entry68.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+        working-directory: .github/entry68
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: .github/entry68
+          persist-credentials: false
+      - name: Fetch and authenticate the tested 68 installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/17770832534/zip" -o delivery.zip
+          echo 'd0cae0ffea304aea2204bddf4b0ffbd66955435c14a8fc03ce40e4a353d55040  delivery.zip' | sha256sum -c -
+          unzip -p delivery.zip 'Marble-6.6.165-OS4-Universal-Ports-Skyward-68-test.zip' > input.zip
+      - name: Build a static ARM64 launcher containing the pinned BusyBox
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          python3 rebuild.py --prepare
+          ld -r -b binary busybox -o busybox.o
+          objcopy --rename-section .data=.rodata,alloc,load,readonly,data,contents busybox.o
+          gcc -Wall -Wextra -Werror -O2 -static -s -Wl,-z,noexecstack -o updater updater.c busybox.o
+          file updater
+          if readelf -l updater | grep -q INTERP; then exit 1; fi
+      - name: Package installer and compare every payload
+        run: |
+          set -euo pipefail
+          python3 rebuild.py
+          unzip -tq Marble68r1.zip
+      - name: Exercise early failures without Android tools or block devices
+        run: sudo python3 -u smoke.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Marble68r1-startup
+          path: .github/entry68/updater
+          if-no-files-found: error
+          retention-days: 14
