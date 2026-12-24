@@ -19,6 +19,8 @@ EXPECTED_FILES = {
 INSERT = r'''
 # Marble full-fix overlay: platform/ALS hooks are deliberately applied only
 # after the pinned upstream and ThinLTO source checks have passed.
+git -C src apply --check "$repo/patches/kernel/ufs-resume-rollback.patch"
+git -C src apply "$repo/patches/kernel/ufs-resume-rollback.patch"
 git -C src apply --check "$repo/patches/kernel/ice-resume-clock-cleanup.patch"
 git -C src apply "$repo/patches/kernel/ice-resume-clock-cleanup.patch"
 git -C modules apply --check "$repo/patches/drivers/platform-waipio.patch"
