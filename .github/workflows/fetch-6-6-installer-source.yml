@@ -1,0 +1,35 @@
+name: Fetch 6.6 universal installer source
+
+on:
+  push:
+    branches:
+      - work/marble-6.18-port-20261224
+    paths:
+      - .github/workflows/fetch-6-6-installer-source.yml
+
+permissions:
+  contents: read
+
+jobs:
+  fetch-release-asset:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download exact 6.6 universal ZIP release asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          url='https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/download/marble-6.6.165-universal-ports-skyward-r5.4.5.3-kernel-deferred-unmap/Marble-6.6.165-Marble-Universal-Ports-Skyward.zip'
+          curl --fail --location --retry 5 --retry-all-errors --output Marble-6.6.165-Marble-Universal-Ports-Skyward.zip "$url"
+          echo '3ef47d3270cd1545799ebf16fb2590fd43f704c5da9cc616276418a250cf8f8c  Marble-6.6.165-Marble-Universal-Ports-Skyward.zip' | sha256sum --check
+          unzip -tq Marble-6.6.165-Marble-Universal-Ports-Skyward.zip
+          unzip -Z1 Marble-6.6.165-Marble-Universal-Ports-Skyward.zip > release-zip-file-list.txt
+          stat --printf='ZIP size: %s bytes\n' Marble-6.6.165-Marble-Universal-Ports-Skyward.zip
+      - name: Upload verified release ZIP for inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: marble-6.6-universal-installer-source
+          path: |
+            Marble-6.6.165-Marble-Universal-Ports-Skyward.zip
+            release-zip-file-list.txt
+          if-no-files-found: error
+          retention-days: 2
