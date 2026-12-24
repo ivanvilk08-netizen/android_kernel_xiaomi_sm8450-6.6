@@ -13,21 +13,21 @@ the regulator is still enabled.
 diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
 --- a/drivers/ufs/host/ufs-qcom.c
 +++ b/drivers/ufs/host/ufs-qcom.c
-@@
+@@ -1682,1 +1682,1 @@ static int ufs_qcom_enable_vreg(struct device *dev, struct ufs_vreg *vreg)
 -	int ret = 0;
 +	int ret = 0, load_err;
-@@
--	ret = regulator_enable(vreg->reg);
+@@ -1691,3 +1691,7 @@ static int ufs_qcom_enable_vreg(struct device *dev, struct ufs_vreg *vreg)
++	ret = regulator_enable(vreg->reg);
 -	if (ret)
 +	ret = regulator_enable(vreg->reg);
 +	if (ret) {
 +		load_err = ufs_qcom_config_vreg(dev, vreg, false);
 +		if (load_err)
-+			dev_err(dev, "failed to clear regulator load after enable error: %d\\n",
++			dev_err(dev, "failed to clear regulator load after enable error: %d\n",
 +				load_err);
  		goto out;
 +	}
-@@
+@@ -1711,8 +1715,5 @@ static int ufs_qcom_disable_vreg(struct device *dev, struct ufs_vreg *vreg)
 -	ret = ufs_qcom_config_vreg(dev, vreg, false);
 -	if (ret)
 -		goto out;
