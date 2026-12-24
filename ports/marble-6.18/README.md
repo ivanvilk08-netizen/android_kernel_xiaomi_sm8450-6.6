@@ -62,6 +62,12 @@ ACK 6.18 tree. It wires Kconfig and Makefile once, enables built-in KSU/KPM,
 and pins the kernel-side version string to the checked-out Git revision rather
 than querying a moving release API during compilation.
 
+The 6.6 carry-over stage also repairs the Goodix TEE `gf_open()` error-unwind
+lock leak and restores FPC1540 panel-notifier lifecycle handling: per-device
+retry state, OF-node release, unregister-on-disable, and synchronous workqueue
+cancellation before removal. These are source-level safeguards; the sensor
+stack still requires real-device validation.
+
 The Nova workflow also builds the pinned KernelPatch 0.14.0 image payload
 (commit `1c5b608916357ac86a94cc736e235db1fac4a29d`), applies it only after
 the unpatched 6.18 Image and DTB/DTBO have passed their build checks, then

@@ -98,6 +98,67 @@ require(
     end="static ",
 )
 require(
+    "Goodix TEE releases device_list_lock on the shared error path",
+    "drivers/input/fingerprint/goodix_tee/gf_spi.c",
+    "open_error1:\\n\\tmutex_unlock(&device_list_lock);\\n\\treturn err;",
+    start="static int gf_open(",
+    end="#ifdef GF_FASYNC",
+)
+require(
+    "FPC notifier worker is gated by prepared state and cookie validity",
+    "drivers/input/fingerprint/fpc_1540/fpc1020_tee.c",
+    "if (!fpc1020->prepared || !IS_ERR_OR_NULL(cookie))",
+    start="static void fpc_register_panel_notifier_work(",
+    end="\\n///////////////////////",
+)
+require(
+    "FPC notifier worker releases its device-tree node",
+    "drivers/input/fingerprint/fpc_1540/fpc1020_tee.c",
+    "of_node_put(node);",
+    start="static void fpc_register_panel_notifier_work(",
+    end="\\n///////////////////////",
+)
+require(
+    "FPC disable path cancels work and unregisters the panel notifier before IRQ teardown",
+    "drivers/input/fingerprint/fpc_1540/fpc1020_tee.c",
+    "panel_event_notifier_unregister(cookie);",
+    start="static int device_prepare(",
+    end="static void fpc_screen_state_for_fingerprint_callback",
+    before="rc = irq_setup(fpc1020, false);",
+)
+require(
+    "FPC remove cancels delayed work before destroying its queue",
+    "drivers/input/fingerprint/fpc_1540/fpc1020_tee.c",
+    "cancel_delayed_work_sync(&fpc1020->screen_state_dw);",
+    start="static void fpc1020_remove(",
+    end="static const struct of_device_id fpc1020_of_match",
+    before="destroy_workqueue(fpc1020->screen_state_wq);",
+)
+require(
+    "Thermal sysfs show uses fixed-format output",
+    "drivers/thermal/mi_thermal_interface.c",
+    'return sysfs_emit(buf, "%s", boost_buf);',
+)
+require(
+    "Thermal USB supply reference is released",
+    "drivers/thermal/mi_thermal_interface.c",
+    "power_supply_put(usb_psy);",
+)
+require(
+    "Thermal USB notifier is unregistered on exit",
+    "drivers/thermal/mi_thermal_interface.c",
+    "power_supply_unreg_notifier(&usb_state.psy_nb);",
+)
+require(
+    "Thermal panel lookup releases its OF node",
+    "drivers/thermal/mi_thermal_interface.c",
+    "of_node_put(node);",
+)
+qti = "drivers/power/supply/qti_battery_charger_xiaomi.c"
+require("QTI wireless debug input is bounded", qti, "min(count, sizeof(req_msg.data) - 1)")
+require("QTI digest store rejects zero-length input", qti, "if (!count)\n\t\treturn -EINVAL;", start="static ssize_t verify_digest_store(", end="static ssize_t ")
+require("QTI VDM command parse is bounded", qti, 'sscanf(buf, "%d,%63s"')
+require(
     "UFS PHY clock-parent failures are logged",
     "drivers/phy/qualcomm/phy-qcom-ufs.c",
     "fail rx_sym0_mux_clk",
