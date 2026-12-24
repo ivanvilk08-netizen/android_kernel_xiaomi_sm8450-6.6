@@ -8,6 +8,7 @@ on:
       - ".github/workflows/build-marble-amd.yml"
       - ".github/scripts/apply_amd_marble_overlay.py"
       - "patches/kernel/ice-resume-clock-cleanup.patch"
+      - "patches/kernel/ufs-resume-rollback.patch"
   workflow_dispatch:
 
 permissions:
