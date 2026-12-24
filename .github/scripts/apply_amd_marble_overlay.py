@@ -28,8 +28,102 @@ overlay="${GITHUB_WORKSPACE:?missing workspace root}"
 for patch in ufs-vreg-cleanup.patch ufs-resume-rollback.patch ice-resume-clock-cleanup.patch; do
     test -s "$overlay/patches/kernel/$patch"
 done
-git -C src apply --check "$overlay/patches/kernel/ufs-resume-rollback.patch"
-git -C src apply "$overlay/patches/kernel/ufs-resume-rollback.patch"
+# Apply the UFS resume rollback only after AMD's resume patch, using
+# guarded function-local substitutions rather than a line-number-sensitive hunk.
+python3 - <<'PY'
+from pathlib import Path
+
+path = Path("src/drivers/ufs/host/ufs-qcom.c")
+source = path.read_text()
+start = source.index("static int ufs_qcom_resume(")
+end = source.index("static int ufs_qcom_icc_set_bw(", start)
+fn = source[start:end]
+
+def replace_once(old, new, label):
+    global fn
+    count = fn.count(old)
+    if count != 1:
+        raise SystemExit(
+            f"UFS resume {label}: expected exactly one source match, found {count}; refusing edit"
+        )
+    fn = fn.replace(old, new, 1)
+
+replace_once(
+    "\tbool lanes_were_enabled = host->is_lane_clks_enabled;\n\tint err;",
+    "\tbool lanes_were_enabled = host->is_lane_clks_enabled;\n"
+    "\tbool lanes_enable_attempted = false;\n"
+    "\tbool vddp_was_enabled = host->vddp_ref_clk &&\n"
+    "\t\t\t\thost->vddp_ref_clk->enabled;\n"
+    "\tbool parent_was_enabled = host->parent_vreg &&\n"
+    "\t\t\t\t  host->parent_vreg->enabled;\n"
+    "\tint err, cleanup_err;",
+    "local-state declaration",
+)
+
+replace_once(
+    '\t\t\tdev_err(hba->dev, "UFS resume ref-clock supply: %d\\n", err);\n'
+    '\t\t\treturn err;\n',
+    '\t\t\tdev_err(hba->dev, "UFS resume ref-clock supply: %d\\n", err);\n'
+    '\t\t\tgoto out_rollback;\n',
+    "reference-clock failure path",
+)
+
+replace_once(
+    '\t\t\tdev_err(hba->dev, "UFS resume parent supply: %d\\n", err);\n'
+    '\t\t\treturn err;\n',
+    '\t\t\tdev_err(hba->dev, "UFS resume parent supply: %d\\n", err);\n'
+    '\t\t\tgoto out_rollback;\n',
+    "parent-regulator failure path",
+)
+
+replace_once(
+    '\terr = ufs_qcom_enable_lane_clks(host);\n\tif (err)\n\t\treturn err;',
+    '\tlanes_enable_attempted = true;\n'
+    '\terr = ufs_qcom_enable_lane_clks(host);\n'
+    '\tif (err) {\n'
+    '\t\tdev_err(hba->dev, "UFS resume lane clocks: %d\\n", err);\n'
+    '\t\tgoto out_rollback;\n'
+    '\t}',
+    "lane-clock failure path",
+)
+
+replace_once(
+    '\terr = ufs_qcom_ice_resume(host);\n'
+    '\tif (err && !lanes_were_enabled)\n'
+    '\t\tufs_qcom_disable_lane_clks(host);',
+    '\terr = ufs_qcom_ice_resume(host);\n'
+    '\tif (err) {\n'
+    '\t\tdev_err(hba->dev, "UFS resume ICE: %d\\n", err);\n'
+    '\t\tgoto out_rollback;\n'
+    '\t}',
+    "ICE failure path",
+)
+
+replace_once(
+    '\treturn err;\n}\n',
+    '\treturn err;\n\n'
+    'out_rollback:\n'
+    '\tif (lanes_enable_attempted && !lanes_were_enabled)\n'
+    '\t\tufs_qcom_disable_lane_clks(host);\n\n'
+    '\tif (host->parent_vreg && !parent_was_enabled) {\n'
+    '\t\tcleanup_err = ufs_qcom_disable_vreg(hba->dev, host->parent_vreg);\n'
+    '\t\tif (cleanup_err)\n'
+    '\t\t\tdev_err(hba->dev, "UFS resume parent supply rollback: %d\\n",\n'
+    '\t\t\t\tcleanup_err);\n'
+    '\t}\n\n'
+    '\tif (host->vddp_ref_clk && !vddp_was_enabled) {\n'
+    '\t\tcleanup_err = ufs_qcom_disable_vreg(hba->dev, host->vddp_ref_clk);\n'
+    '\t\tif (cleanup_err)\n'
+    '\t\t\tdev_err(hba->dev, "UFS resume ref-clock rollback: %d\\n",\n'
+    '\t\t\t\tcleanup_err);\n'
+    '\t}\n\n'
+    '\treturn err;\n}\n',
+    "final return and rollback label",
+)
+
+path.write_text(source[:start] + fn + source[end:])
+print("UFS resume rollback applied with six exact guarded substitutions")
+PY
 git -C src apply --check "$overlay/patches/kernel/ice-resume-clock-cleanup.patch"
 git -C src apply "$overlay/patches/kernel/ice-resume-clock-cleanup.patch"
 git -C modules apply --check "$repo/patches/drivers/platform-waipio.patch"
@@ -116,8 +210,8 @@ def main():
     if script.count(old_root) != 1:
         raise SystemExit("marble-sources.sh repository-root anchor changed")
     script = script.replace(old_root, new_root, 1)
-    # Regulator helper cleanup must precede AMD's resume patch; the resume
-    # rollback hunk itself is based on the AMD-patched resume implementation.
+    # Regulator helper cleanup must precede AMD's resume patch. The resume rollback
+    # is injected later with exact guarded substitutions against AMD's final function.
     ufs_anchor = 'git -C src apply "$repo/patches/kernel/ufs-resume.patch"\n'
     ufs_insert = r'''overlay="${GITHUB_WORKSPACE:?missing workspace root}"
 test -s "$overlay/patches/kernel/ufs-vreg-cleanup.patch"
