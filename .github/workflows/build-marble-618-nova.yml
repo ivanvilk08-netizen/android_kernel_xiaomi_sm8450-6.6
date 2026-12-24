@@ -113,7 +113,7 @@ jobs:
           common/scripts/kconfig/merge_config.sh -m -O "$o" "$o/.config" "$GITHUB_WORKSPACE/ports/marble-6.18/nova.fragment"
           # The pinned distro pahole 1.31 hits its fixed 4096 per-CPU BTF variable cap on this tree.
           # Keep BTF disabled only in this diagnostic CI lane; revisit with a dynamically-sized pahole build.
-          scripts/config --file "$o/.config" -d DEBUG_INFO_BTF -d DEBUG_INFO_BTF_MODULES
+          common/scripts/config --file "$o/.config" -d DEBUG_INFO_BTF -d DEBUG_INFO_BTF_MODULES
           make -C common O="$o" ARCH=arm64 LLVM=1 olddefconfig
           grep -qx CONFIG_ARM64_4K_PAGES=y "$o/.config"
           grep -qx CONFIG_MODULES=y "$o/.config"
