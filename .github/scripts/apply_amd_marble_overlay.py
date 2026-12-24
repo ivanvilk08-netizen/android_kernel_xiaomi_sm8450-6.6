@@ -30,11 +30,29 @@ git -C src apply --check "$overlay/patches/kernel/ice-resume-clock-cleanup.patch
 git -C src apply "$overlay/patches/kernel/ice-resume-clock-cleanup.patch"
 git -C modules apply --check "$repo/patches/drivers/platform-waipio.patch"
 git -C modules apply "$repo/patches/drivers/platform-waipio.patch"
+# Restore the reviewed display fixes that are present in the AMD source tree
+# but are not part of its default source-restore sequence.
+for patch in sixzone-v17.patch cwb-idle.patch; do
+    git -C modules apply --directory=qcom/opensource/display-drivers --check "$repo/patches/drivers/$patch"
+    git -C modules apply --directory=qcom/opensource/display-drivers "$repo/patches/drivers/$patch"
+done
+# This patch is rooted one level above the modules checkout (paths begin
+# with modules/); --directory=.. maps it safely back into this checkout.
+git -C modules apply --directory=.. --check "$repo/patches/drivers/softdep-source-revision.patch"
+git -C modules apply --directory=.. "$repo/patches/drivers/softdep-source-revision.patch"
 git -C modules apply --directory=qcom/opensource/display-drivers --check "$repo/patches/drivers/als/display-hooks.patch"
 git -C modules apply --directory=qcom/opensource/display-drivers "$repo/patches/drivers/als/display-hooks.patch"
 install -m 0644 "$repo/patches/drivers/als/dsi_display_legacy_als.c" modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
 install -m 0644 "$repo/patches/drivers/als/dsi_display_legacy_als.h" modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.h
 install -m 0644 "$repo/patches/drivers/als/dsi_display_legacy_als_abi.h" modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als_abi.h
+# Preserve the stock /dev/light_events ABI expected by legacy userspace.
+git -C modules apply --directory=qcom/opensource/display-drivers --check "$repo/history/patches/private-light-events.patch"
+git -C modules apply --directory=qcom/opensource/display-drivers "$repo/history/patches/private-light-events.patch"
+grep -q 'light_events' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
+grep -q 'sde_sixzone_blob_len_valid' modules/qcom/opensource/display-drivers/msm/sde/sde_color_processing.c
+grep -q 'cstate->cwb_enc_mask' modules/qcom/opensource/display-drivers/msm/sde/sde_encoder_phys_wb.c
+grep -q 'CONFIG_QCOM_MDT_LOADER' modules/qcom/opensource/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa.c
+grep -q 'CONFIG_ARM_SMMU' modules/pinctrl/pinctrl-waipio.c
 grep -q 'MARBLE_LEGACY_ALS' modules/qcom/opensource/display-drivers/msm/Kbuild
 grep -q 'dsi_display_legacy_als.o' modules/qcom/opensource/display-drivers/msm/Kbuild
 grep -q 'dsi_legacy_als_notify(display, state, value)' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_mi.c
