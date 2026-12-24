@@ -14,6 +14,10 @@ EXPECTED_FILES = {
     "patches/drivers/als/dsi_display_legacy_als.c": "e09fd9ca2c8bcb3df74ca6043dec5f98df8a5c39",
     "patches/drivers/als/dsi_display_legacy_als.h": "c0abf616e58625b9caea07bd78a03485b85655ac",
     "patches/drivers/als/dsi_display_legacy_als_abi.h": "45e0b0704c9180d319a6809624c0b9613b5ebb7e",
+    "patches/drivers/sixzone-v17.patch": "f2ece0191ff40134f7f29a05d4f20d2ed48a14c8",
+    "patches/drivers/cwb-idle.patch": "9b1e9a5833f7d2e1585a83b5045b2a4b2500764a",
+    "patches/drivers/softdep-source-revision.patch": "93af1cf493326374a6a0e8f1bd75799eb496be36",
+    "history/patches/private-light-events.patch": "b45ae45cc5c13a78e1a35a61cee5b08ebe461f2f",
 }
 INSERT = r'''
 # Marble full-fix overlay: platform/ALS hooks are deliberately applied only
@@ -73,6 +77,7 @@ grep -q 'ifneq ($(CONFIG_ARCH_WAIPIO), y)' modules/qcom/opensource/synx-kernel-v
 grep -q 'cdsp-loader.o' modules/qcom/opensource/dsp-kernel/Kbuild
 grep -q 'CONFIG_TOUCHSCREEN_GOODIX_BRL=y' modules/qcom/opensource/touch-drivers/config/gki_waipiotouch.conf
 grep -q 'CONFIG_QTS_ENABLE=y' modules/qcom/opensource/touch-drivers/config/gki_waipiotouch.conf
+grep -q 'xiaomi_touch_notify_double_tap()' modules/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_gesture.c
 git -C modules diff --check
 '''
 
