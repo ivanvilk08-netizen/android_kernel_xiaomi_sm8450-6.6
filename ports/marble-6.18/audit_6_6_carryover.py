@@ -100,23 +100,31 @@ require(
 require(
     "Goodix TEE releases device_list_lock on the shared error path",
     "drivers/input/fingerprint/goodix_tee/gf_spi.c",
-    "open_error1:\\n\\tmutex_unlock(&device_list_lock);\\n\\treturn err;",
+    "open_error1:\n\tmutex_unlock(&device_list_lock);\n\treturn err;",
     start="static int gf_open(",
     end="#ifdef GF_FASYNC",
 )
+gf_open = section(
+    "drivers/input/fingerprint/goodix_tee/gf_spi.c",
+    "static int gf_open(",
+    "#ifdef GF_FASYNC",
+)
+if "\\t\\t\\tmutex_unlock(&device_list_lock);" in gf_open:
+    raise SystemExit("FAIL: Goodix TEE still unlocks individual branches before shared unwind")
+
 require(
     "FPC notifier worker is gated by prepared state and cookie validity",
     "drivers/input/fingerprint/fpc_1540/fpc1020_tee.c",
     "if (!fpc1020->prepared || !IS_ERR_OR_NULL(cookie))",
     start="static void fpc_register_panel_notifier_work(",
-    end="\\n///////////////////////",
+    end="\n///////////////////////",
 )
 require(
     "FPC notifier worker releases its device-tree node",
     "drivers/input/fingerprint/fpc_1540/fpc1020_tee.c",
     "of_node_put(node);",
     start="static void fpc_register_panel_notifier_work(",
-    end="\\n///////////////////////",
+    end="\n///////////////////////",
 )
 require(
     "FPC disable path cancels work and unregisters the panel notifier before IRQ teardown",
