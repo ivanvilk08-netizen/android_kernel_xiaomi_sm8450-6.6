@@ -8,6 +8,7 @@ import subprocess
 
 PINNED_COMMIT = "4d2be92086794b33afad813e7e032dab99a97623"
 PINNED_VERSION_LINE = "v3.0.0"
+KERNELPATCH_COMMIT = "1c5b608916357ac86a94cc736e235db1fac4a29d"
 
 def fail(message: str) -> None:
     raise SystemExit(f"ERROR: {message}")
@@ -130,6 +131,8 @@ def main() -> None:
         f"ref=main\ncommit={PINNED_COMMIT}\nkernel_source=kernel/\n"
         "version_scheme=30000 + git rev-list --count HEAD + 996\n"
         f"build_version_full=v3.0.0-{actual[:8]}@main\nnetwork_version_lookup=disabled\n"
+        "kernelpatch_repository=https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch\n"
+        f"kernelpatch_commit={KERNELPATCH_COMMIT}\nkpm_image_version=0xe00\n"
     )
     print(f"PASS: SukiSU-Nova {PINNED_VERSION_LINE} pinned at {actual}")
     print("PASS: Kconfig/Makefile wired once; network version lookup removed")

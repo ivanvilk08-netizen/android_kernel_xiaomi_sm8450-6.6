@@ -44,6 +44,14 @@ jobs:
           path: sukisu
           persist-credentials: false
 
+      - name: Checkout pinned KernelPatch image patcher
+        uses: actions/checkout@v4
+        with:
+          repository: SukiSU-Nova/SukiSU_KernelPatch_patch
+          ref: 1c5b608916357ac86a94cc736e235db1fac4a29d
+          path: kernelpatch
+          persist-credentials: false
+
       - name: Install build dependencies
         run: |
           set -euxo pipefail
@@ -117,6 +125,15 @@ jobs:
           test -s "$o/vmlinux"
           test -s "$o/System.map"
 
+      - name: Apply pinned KernelPatch to the validated Nova Image
+        run: |
+          set -euxo pipefail
+          python3 -m py_compile ports/marble-6.18/apply_kernelpatch.py
+          python3 ports/marble-6.18/apply_kernelpatch.py \\
+            --source "$GITHUB_WORKSPACE/kernelpatch" \\
+            --image "$RUNNER_TEMP/marble-src/out/nova/diag-v3.25/arch/arm64/boot/Image" \\
+            --manifest "$RUNNER_TEMP/marble-618-kpm.json"
+
       - name: Build all external driver batches against Nova Module.symvers
         env:
           KSU_SOURCE_DIR: ${{ github.workspace }}/sukisu
@@ -168,6 +185,12 @@ jobs:
             test "$(modinfo -F sig_hashalgo "$module")" = sha1 || { echo "wrong module signature hash: $module"; exit 1; }
           done
 
+      - name: Audit subsystem module manifests and compiled outputs
+        run: |
+          set -euxo pipefail
+          python3 -m py_compile ports/marble-6.18/audit_subsystems.py
+          python3 ports/marble-6.18/audit_subsystems.py "$GITHUB_WORKSPACE/amd-618" --out "$RUNNER_TEMP/marble-src/out/nova/diag-v3.25"
+
       - name: Collect diagnostic outputs (not flashable)
         if: always()
         run: |
@@ -182,6 +205,7 @@ jobs:
           find "$root" -name '*.ko' -print0 | tar --null -T - -I 'zstd -3' -cf "$dest/modules.tar.zst"
           find "$RUNNER_TEMP/marble-src/logs" -type f -print0 | tar --null -T - -I 'zstd -3' -cf "$dest/build-logs.tar.zst" 2>/dev/null
           cp "$RUNNER_TEMP/marble-src/SUKISU-NOVA-SOURCE.txt" "$dest/" 2>/dev/null
+          cp "$RUNNER_TEMP/marble-618-kpm.json" "$dest/" 2>/dev/null
           echo "Diagnostic artifact only. Not a flashable ZIP." > "$dest/NOT_FLASHABLE.txt"
           find "$dest" -type f -print0 | sort -z | xargs -0 sha256sum > "$dest/SHA256SUMS"
 

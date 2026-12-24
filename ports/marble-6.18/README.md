@@ -62,6 +62,12 @@ ACK 6.18 tree. It wires Kconfig and Makefile once, enables built-in KSU/KPM,
 and pins the kernel-side version string to the checked-out Git revision rather
 than querying a moving release API during compilation.
 
+The Nova workflow also builds the pinned KernelPatch 0.14.0 image payload
+(commit `1c5b608916357ac86a94cc736e235db1fac4a29d`), applies it only after
+the unpatched 6.18 Image and DTB/DTBO have passed their build checks, then
+re-inspects the patched Image and records before/after SHA-256 values. This
+is a build-time KPM integration check, not proof of a successful device boot.
+
 This does **not** yet apply the independent 6.18 SUSFS backport. The SUSFS
 extension sources shipped by Nova are not proof that the underlying ACK hooks
 and mount-ID semantics have been patched. SUSFS remains disabled until its
