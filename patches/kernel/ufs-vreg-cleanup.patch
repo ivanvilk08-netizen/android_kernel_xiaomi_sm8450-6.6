@@ -16,8 +16,8 @@ diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
 @@ -1682,1 +1682,1 @@ static int ufs_qcom_enable_vreg(struct device *dev, struct ufs_vreg *vreg)
 -	int ret = 0;
 +	int ret = 0, load_err;
-@@ -1691,3 +1691,7 @@ static int ufs_qcom_enable_vreg(struct device *dev, struct ufs_vreg *vreg)
-+	ret = regulator_enable(vreg->reg);
+@@ -1691,3 +1691,8 @@ static int ufs_qcom_enable_vreg(struct device *dev, struct ufs_vreg *vreg)
+ 	ret = regulator_enable(vreg->reg);
 -	if (ret)
 +	ret = regulator_enable(vreg->reg);
 +	if (ret) {
