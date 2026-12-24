@@ -176,6 +176,7 @@ jobs:
           dest="$GITHUB_WORKSPACE/.artifacts/marble-618-nova-artifacts"
           mkdir -p "$dest"
           cp "$root/.config" "$root/Module.symvers" "$root/System.map" "$root/vmlinux" "$dest/" 2>/dev/null
+          cp "$root/certs/signing_key.x509" "$dest/module-signing-cert.x509" 2>/dev/null
           cp "$root/arch/arm64/boot/Image" "$dest/" 2>/dev/null
           find "$root" -type f \( -name '*.dtb' -o -name '*.dtbo' \) -print0 | tar --null -T - -I 'zstd -3' -cf "$dest/device-trees.tar.zst"
           find "$root" -name '*.ko' -print0 | tar --null -T - -I 'zstd -3' -cf "$dest/modules.tar.zst"
