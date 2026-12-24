@@ -70,7 +70,7 @@ def main():
     if script.count(old_root) != 1:
         raise SystemExit("marble-sources.sh repository-root anchor changed")
     script = script.replace(old_root, new_root, 1)
-    anchor = 'sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"\n'
+    anchor = 'sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"\ngit -C src apply --check "$repo/patches/kernel/ice-resume-clock-cleanup.patch"\ngit -C src apply "$repo/patches/kernel/ice-resume-clock-cleanup.patch"\n'
     if script.count(anchor) != 1:
         raise SystemExit("ThinLTO checksum insertion point changed")
     script = script.replace(anchor, anchor + INSERT, 1)
