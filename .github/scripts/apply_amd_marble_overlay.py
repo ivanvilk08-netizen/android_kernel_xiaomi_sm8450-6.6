@@ -45,6 +45,19 @@ git -C modules apply --directory=qcom/opensource/display-drivers "$repo/patches/
 install -m 0644 "$repo/patches/drivers/als/dsi_display_legacy_als.c" modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
 install -m 0644 "$repo/patches/drivers/als/dsi_display_legacy_als.h" modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.h
 install -m 0644 "$repo/patches/drivers/als/dsi_display_legacy_als_abi.h" modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als_abi.h
+# Normalize the three new source files: the upstream patch carries an extra
+# empty EOF line in each, which git diff --check correctly rejects.
+python3 - <<'PY'
+from pathlib import Path
+for name in (
+    "dsi_display_legacy_als.c",
+    "dsi_display_legacy_als.h",
+    "dsi_display_legacy_als_abi.h",
+):
+    path = Path("modules/qcom/opensource/display-drivers/msm/dsi") / name
+    data = path.read_bytes()
+    path.write_bytes(data.rstrip(b"\\n") + b"\\n")
+PY
 # Preserve the stock /dev/light_events ABI expected by legacy userspace.
 git -C modules apply --directory=qcom/opensource/display-drivers --check "$repo/history/patches/private-light-events.patch"
 git -C modules apply --directory=qcom/opensource/display-drivers "$repo/history/patches/private-light-events.patch"
@@ -163,7 +176,7 @@ if not required_marble_io <= names:
     print("AMD base verified:", AMD_BASE)
     print("Kernel source remains pinned:", lock["sources"]["kernel"]["revision"])
     print("External modules remain pinned to ThinLTO patch base:", MODULE_BASE)
-    print("Applied overlay: platform-waipio + legacy ALS/light_events")
+    print("Applied overlay: platform-waipio, sixzone, CWB, softdep, UFS/ICE and ALS/light_events")
     print("Synx Waipio guard is supplied by platform-waipio.patch (no duplicate hunk).")
 
 if __name__ == "__main__":
