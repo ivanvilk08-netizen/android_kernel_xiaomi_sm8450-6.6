@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   package:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     defaults:
       run:
@@ -52,10 +52,11 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-user liblz4-tool
+          sudo apt-get install -y --no-install-recommends liblz4-tool
+          test "$(uname -m)" = aarch64
           chmod +x mkfs.sh trial/runtime/lib/ld-linux-aarch64.so.1 trial/runtime/bin/mkfs.erofs.real
           python3 -u verify.py
-          python3 -u erofs_test.py
+          timeout 600 python3 -u erofs_test.py
           mv build68.zip Marble-6.6.165-OS4-Universal-Ports-Skyward-68-test.zip
           sha256sum Marble-*.zip | tee SHA256SUMS
       - uses: actions/upload-artifact@v4

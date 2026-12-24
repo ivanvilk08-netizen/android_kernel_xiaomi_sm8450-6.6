@@ -14,6 +14,7 @@ import stage
 import recipes
 
 def fixture(archive, variant):
+    print("Creating module-only EROFS for",variant,flush=True)
     layout=json.loads(archive.read(f"payload/{variant}/module-layout.json"))["vendor_dlkm"]
     image=Path(variant+".img").resolve()
     with zipfile.ZipFile(io.BytesIO(archive.read(f"payload/{variant}/components.zip"))) as parts:
