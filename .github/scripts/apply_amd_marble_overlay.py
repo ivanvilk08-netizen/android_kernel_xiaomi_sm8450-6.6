@@ -160,7 +160,7 @@ def main():
 
     verify_path = root / "ci/marble-verify.py"
     verify_script = verify_path.read_text()
-    verify_anchor = 'if required != names:\\n    raise ValueError(sorted(required ^ names))\n'
+    verify_anchor = 'if required != names:\n    raise ValueError(sorted(required ^ names))\n'
     verify_checks = '''required_marble_io = {
     "btpower.ko", "bt_fm_slim.ko", "btqca.ko", "goodix_ts.ko",
     "qts.ko", "xiaomi_touch.ko", "fpc1540.ko",
