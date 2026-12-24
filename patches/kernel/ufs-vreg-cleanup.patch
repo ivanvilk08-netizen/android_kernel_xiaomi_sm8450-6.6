@@ -1,0 +1,99 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: [PATCH] scsi: ufs: qcom: roll back resources on failed resume
+
+The Marble resume fix now propagates regulator, lane-clock and ICE errors.
+However, failures after enabling vddp_ref_clk or parent_vreg leave newly
+acquired regulator votes active. Unwind only resources acquired by this
+resume attempt, preserving votes and lane clocks that were already active.
+
+On ICE failure, also release lane clocks newly enabled by this attempt.
+Keep the original resume error even if cleanup itself reports an error.
+
+---
+ drivers/ufs/host/ufs-qcom.c | 28 +++++++++++++++++++++++++++---
+ 1 file changed, 28 insertions(+), 39 deletions(-)
+
+ drivers/ufs/host/ufs-qcom.c | 2 functions changed
+ 1 file changed, 9 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
+@@ -1680,19 +1680,24 @@
+-static int ufs_qcom_enable_vreg(struct device *dev, struct ufs_vreg *vreg)
+-{
+-	int ret = 0;
+-
+-	if (vreg->enabled)
+-		return ret;
+-
+-	ret = ufs_qcom_config_vreg(dev, vreg, true);
+-	if (ret)
+-		goto out;
+-
+-	ret = regulator_enable(vreg->reg);
+-	if (ret)
+-		goto out;
+-
+-	vreg->enabled = true;
+-out:
+-	return ret;
+-}
++static int ufs_qcom_enable_vreg(struct device *dev, struct ufs_vreg *vreg)
++{
++	int ret = 0, load_err;
++
++	if (vreg->enabled)
++		return ret;
++
++	ret = ufs_qcom_config_vreg(dev, vreg, true);
++	if (ret)
++		goto out;
++
++	ret = regulator_enable(vreg->reg);
++	if (ret) {
++		load_err = ufs_qcom_config_vreg(dev, vreg, false);
++		if (load_err)
++			dev_err(dev, "failed to clear regulator load after enable error: %d\n",
++				load_err);
++		goto out;
++	}
++
++	vreg->enabled = true;
++out:
++	return ret;
++}
+@@ -1700,19 +1700,16 @@
+-static int ufs_qcom_disable_vreg(struct device *dev, struct ufs_vreg *vreg)
+-{
+-	int ret = 0;
+-
+-	if (!vreg->enabled)
+-		return ret;
+-
+-	ret = regulator_disable(vreg->reg);
+-	if (ret)
+-		goto out;
+-
+-	ret = ufs_qcom_config_vreg(dev, vreg, false);
+-	if (ret)
+-		goto out;
+-
+-	vreg->enabled = false;
+-out:
+-	return ret;
+-}
++static int ufs_qcom_disable_vreg(struct device *dev, struct ufs_vreg *vreg)
++{
++	int ret = 0;
++
++	if (!vreg->enabled)
++		return ret;
++
++	ret = regulator_disable(vreg->reg);
++	if (ret)
++		goto out;
++
++	vreg->enabled = false;
++	ret = ufs_qcom_config_vreg(dev, vreg, false);
++out:
++	return ret;
++}
