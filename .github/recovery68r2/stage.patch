@@ -1,0 +1,138 @@
+--- stage/stage.py
++++ stage/stage.py
+@@ -241,8 +241,11 @@
+     if not version.startswith(("5.10.", "6.6.")):
+         raise ValueError("Only Marble 5.10 or 6.6 is supported")
+     upgrade = version.startswith("6.6.")
+-    if upgrade and avb_info(source["vbmeta"])[0].flags != 3:
+-        raise ValueError("6.6 update requires existing flags=3")
++    flags = avb_info(source["vbmeta"])[0].flags
++    print(f"Marble 68r2: kernel={version} vbmeta flags={flags:#x}", file=sys.stderr, flush=True)
++    if upgrade and not avb_verification_disabled(flags):
++        raise ValueError(f"6.6 update: vbmeta flags={flags:#x}; preserving vbmeta requires "
++                         "existing 0x2 or 0x3. No AVB settings changed.")
+     if not 0 < limits["vendor_boot"] <= 256 << 20:
+         raise ValueError("Unsupported vendor_boot size")
+     with source["vendor_boot"].open("rb") as f:
+@@ -321,7 +324,7 @@
+ 
+ def avb_verification_disabled(flags):
+     """AVB flag 0x2 disables verification and descriptor processing."""
+-    return bool(flags & 0x2)
++    return flags in (0x2, 0x3)  # Reject unknown bits as well as hashtree-only 0x1.
+ 
+ 
+ def select_vendor_dtb(archive, prefix, overwrite, payload, input_dtb):
+@@ -373,6 +376,11 @@
+     system_hdr, system_desc, system_key = avb_info(source["vbmeta_system"])
+     already_disabled = config.get("preserve_disabled_avb") is True and avb_verification_disabled(hdr.flags)
+     replace_module_sets = config.get("replace_module_sets") is True
++    print(f"Marble 68r2: vbmeta={hdr.flags:#x}, vbmeta_system={system_hdr.flags:#x}",
++          file=sys.stderr, flush=True)
++    if replace_module_sets and not already_disabled:
++        errors.append(f"Rebuilding vendor requires preservation of existing disabled AVB "
++                      f"(vbmeta flags={hdr.flags:#x}, expected 0x2 or 0x3)")
+     profiled_disabled = profile is not None and profile.get("source_kind", "avb-disabled-raw") == "avb-disabled-raw"
+     if profile is not None and not replace_module_sets:
+         required_flags = 3 if profiled_disabled else 0
+@@ -382,8 +390,9 @@
+         if header.flags not in ((0, 2, 3) if already_disabled else (0,)) or header.public_key_metadata_size:
+             errors.append(f"{name}: unsupported AVB flags={header.flags:#x}, "
+                           f"public key metadata={header.public_key_metadata_size} bytes")
+-    chain = {d.partition_name: d for d in old_desc if isinstance(d, avbtool.AvbChainPartitionDescriptor)}
+-    if set(chain) != {"recovery", "vbmeta_system"}:
++    chains = [d for d in old_desc if isinstance(d, avbtool.AvbChainPartitionDescriptor)]
++    chain = {d.partition_name: d for d in chains}
++    if len(chains) != 2 or set(chain) != {"recovery", "vbmeta_system"}:
+         errors.append("Installed AVB chain does not match supported partition layout")
+     else:
+         if chain["recovery"].rollback_index_location != 1 or chain["vbmeta_system"].rollback_index_location != 2:
+@@ -391,6 +400,13 @@
+         if system_key != chain["vbmeta_system"].public_key:
+             errors.append("Installed system verification key differs from installed vbmeta")
+ 
++    for name in ("vendor", "vendor_dlkm"):
++        matches = [d for d in old_desc if getattr(d, "partition_name", None) == name]
++        types = (avbtool.AvbHashtreeDescriptor, avbtool.AvbHashDescriptor) if name == "vendor" else (avbtool.AvbHashtreeDescriptor,)
++        if len(matches) != 1 or not isinstance(matches[0], types):
++            errors.append(f"{name}: missing, duplicate or unsupported AVB descriptor")
++        elif name == "vendor_dlkm" and (matches[0].data_block_size, matches[0].hash_block_size) != (4096, 4096):
++            errors.append(f"{name}: expected 4096-byte AVB data and hash blocks")
+     for name in ("boot", "dtbo", "vendor_boot"):
+         descriptors = [d for d in old_desc if getattr(d, "partition_name", None) == name]
+         if len(descriptors) != 1 or not isinstance(descriptors[0], avbtool.AvbHashDescriptor):
+@@ -447,8 +463,17 @@
+     extent = 1 << 20
+     low = ((image_size + extent - 1) // extent) * extent
+     high = (limit // extent) * extent
+-    if low > high:
+-        raise ValueError("Rebuilt vendor EROFS exceeds its current partition")
++    if image_size <= 0 or limit <= 0 or limit % 4096 or image_size > limit:
++        raise ValueError("Invalid vendor EROFS or partition geometry")
++    # A previous resize can leave a valid 4 KiB aligned, fractional MiB extent.
++    if high < limit:
++        capacity = int(avb("add_hash_footer", "--calc_max_image_size",
++                           "--partition_size", limit, "--partition_name", "vendor",
++                           "--hash_algorithm", descriptor.hash_algorithm))
++        if image_size > capacity:
++            raise ValueError("Rebuilt vendor plus AVB footer exceeds its current partition")
++        if low > high:
++            return limit
+     while low < high:
+         middle = ((low + high) // (2 * extent)) * extent
+         middle = max(low, middle)
+@@ -463,6 +488,8 @@
+                       "--partition_size", low, "--partition_name", "vendor",
+                       "--hash_algorithm", descriptor.hash_algorithm))
+     if maximum < image_size:
++        if high < limit and limit % extent:
++            return limit  # Actual limit was checked above.
+         raise ValueError("No AVB-safe vendor partition size fits the rebuilt filesystem")
+     return low
+ 
+@@ -485,6 +512,8 @@
+     if expected_mode is not None and mode != expected_mode:
+         raise ValueError("Installed partition mode changed after preflight")
+     profile = json.loads(archive.read(prefix + "profile.json")) if prefix else None
++    with source["vbmeta"].open("rb") as installed:
++        initial_vbmeta = digest(installed, limits["vbmeta"])
+     hdr, old_desc, chain = check_installed_rom(source, limits, config, profile, overwrite=bool(overwrite))
+     replace_module_sets = config.get("replace_module_sets") is True
+     metadata = json.loads(archive.read(f"payload/{variant}/module-layout.json")) if replace_module_sets else {}
+@@ -596,7 +625,7 @@
+     image_parts = tuple(name for name in planned if name not in ("recovery", "vbmeta"))
+     changed = {name: sign_image(target(name), name, only_hash(old_desc, name), limits[name],
+                                 use_hash_footer=(replace_module_sets or profile is not None) and
+-                                                hdr.flags == 3 and name == "vendor")
++                                                avb_verification_disabled(hdr.flags) and name == "vendor")
+                for name in image_parts}
+     # vendor_boot is not a filesystem. Check the exact padded image on a read-only loop.
+     with readonly_loop(target("vendor_boot")) as loop, loop.open("rb") as raw, target("vendor_boot").open("rb") as image:
+@@ -666,7 +695,8 @@
+         if len(original) != size:
+             raise ValueError("Could not read the complete installed vbmeta partition")
+         original_flags = struct.unpack_from(">I", original, 120)[0] if original[:4] == b"AVB0" else -1
+-        if original_flags != hdr.flags or not avb_verification_disabled(original_flags):
++        if (original_flags != hdr.flags or not avb_verification_disabled(original_flags)
++                or hashlib.sha256(original).digest() != initial_vbmeta):
+             raise ValueError("Installed vbmeta changed while building the candidate")
+         target("vbmeta").write_bytes(original.ljust(size, b"\0"))
+         (private / "preserve-vbmeta").touch(exist_ok=False)
+@@ -702,11 +732,16 @@
+             limits = {name: entry["size"] for name, entry in spec.items()}
+             result, prefix, input_dtb = detect(source, limits)
+             prefix = validate_profile_source(source, archive, prefix, input_dtb)
++            profile = json.loads(archive.read(prefix + "profile.json")) if prefix else None
++            check_installed_rom(source, limits, config, profile, overwrite=bool(result))
+             print(install_mode(result, source, args.private))
+         else:
+             stage(archive, config, spec, args.output, args.private, args.variant, args.hardware_root,
+                   expected_mode=args.expect)
+ 
+ if __name__ == "__main__":
+-    main()
++    try:
++        main()
++    except ValueError as error:
++        sys.exit(f"Marble 68r2: {error}")
+ 
