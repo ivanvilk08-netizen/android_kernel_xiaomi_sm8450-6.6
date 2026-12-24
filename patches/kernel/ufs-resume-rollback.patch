@@ -1,22 +1,23 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 Subject: [PATCH] scsi: ufs: qcom: roll back resources on failed resume
 
-The Marble resume fix now propagates regulator, lane-clock and ICE errors.
-However, failures after enabling vddp_ref_clk or parent_vreg leave newly
-acquired regulator votes active. Unwind only resources acquired by this
-resume attempt, preserving votes and lane clocks that were already active.
+Rebase the rollback change on the exact ufs_qcom_resume() produced by the
+pinned AMD178B ufs-resume.patch. The previous hunk was based on an already
+partially rolled-back function and therefore could not apply to a clean
+source restore.
 
-On ICE failure, also release lane clocks newly enabled by this attempt.
-Keep the original resume error even if cleanup itself reports an error.
+Unwind only resources newly acquired by this resume attempt, preserving
+pre-existing regulator votes and lane clocks. Keep the original resume
+error if cleanup also fails.
 
 ---
- drivers/ufs/host/ufs-qcom.c | 1 file changed
- 1 file changed, 24 insertions(+), 15 deletions(-)
+ drivers/ufs/host/ufs-qcom.c | 28 +++++++-
+ 1 file changed, 28 insertions(+), -28 deletions(-)
 
 diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
 --- a/drivers/ufs/host/ufs-qcom.c
 +++ b/drivers/ufs/host/ufs-qcom.c
-@@ -2113,39 +2113,67 @@
+@@ -2093,39 +2093,67 @@
 -static int ufs_qcom_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 -{
 -	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
