@@ -148,7 +148,17 @@ def patch_fpc(path: Path) -> None:
 
     src = once(
         src,
+        "\tif (of_property_read_bool(dev->of_node, \"fpc,enable-on-boot\")) {\n"
+        "\t\tdev_info(dev, \"Enabling hardware\\n\");\n"
+        "\t\t(void)device_prepare(fpc1020, true);\n"
+        "\t}\n"
+        "\tfpc1020->fb_black = false;\n"
         "\tfpc1020->wait_finger_down = false;\n",
+        "\tif (of_property_read_bool(dev->of_node, \"fpc,enable-on-boot\")) {\n"
+        "\t\tdev_info(dev, \"Enabling hardware\\n\");\n"
+        "\t\t(void)device_prepare(fpc1020, true);\n"
+        "\t}\n"
+        "\tfpc1020->fb_black = false;\n"
         "\tfpc1020->wait_finger_down = false;\n"
         "\tfpc1020->panel_retry_count = 0;\n",
         "FPC probe retry counter initialization",
