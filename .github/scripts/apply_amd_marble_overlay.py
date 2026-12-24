@@ -188,11 +188,11 @@ from pathlib import Path
 
 path = Path("src/drivers/pinctrl/qcom/pinctrl-waipio.c")
 source = path.read_text()
-old = '\\nMODULE_SOFTDEP("pre: qcom_tlmm_vm_irqchip");\\n'
+old = '\nMODULE_SOFTDEP("pre: qcom_tlmm_vm_irqchip");\n'
 new = (
-    '\\n#if IS_ENABLED(CONFIG_QCOM_TLMM_VM_IRQCHIP)\\n'
-    'MODULE_SOFTDEP("pre: qcom_tlmm_vm_irqchip");\\n'
-    '#endif\\n'
+    '\n#if IS_ENABLED(CONFIG_QCOM_TLMM_VM_IRQCHIP)\n'
+    'MODULE_SOFTDEP("pre: qcom_tlmm_vm_irqchip");\n'
+    '#endif\n'
 )
 if source.count(old) != 1:
     raise SystemExit("Waipio pinctrl softdep source changed; refusing edit")
