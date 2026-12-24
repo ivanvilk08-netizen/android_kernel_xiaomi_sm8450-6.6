@@ -8,7 +8,6 @@ import subprocess
 
 AMD_BASE = "6f8cff6878d021a70ec225a44e0b7a9099f859c5"
 MODULE_BASE = "65014260f19ab34922f2a3a2069a90fc0191bf95"
-MODULE_HEAD = "0866e1a75f33a426beab5a0c1a22ffdc227166ae"
 EXPECTED_FILES = {
     "patches/drivers/platform-waipio.patch": "a62aaa3663e24143839c2d759f3cf3edcd345ff5",
     "patches/drivers/als/display-hooks.patch": "bfa20754a2907d34f624ffceae618af54cf48fe5",
@@ -65,8 +64,9 @@ def main():
         raise SystemExit(f"Unexpected module lock: {source['revision']}")
     if source["branch"] != "seventeen":
         raise SystemExit(f"Unexpected module branch: {source['branch']}")
-    source["revision"] = MODULE_HEAD
-    lock_path.write_text(json.dumps(lock, indent=2) + "\n")
+    # Keep the exact module revision used to generate drivers.patch. Its
+    # index blobs are from MODULE_BASE; a newer snapshot creates real DRM
+    # conflicts that cannot be repaired by fetching more Git history.
     script_path = root / "ci/marble-sources.sh"
     script = script_path.read_text()
     old_root = "repo=$GITHUB_WORKSPACE"
@@ -78,16 +78,6 @@ def main():
     if script.count(anchor) != 1:
         raise SystemExit("ThinLTO checksum insertion point changed")
     script = script.replace(anchor, anchor + INSERT, 1)
-    history_anchor = 'git -C modules apply "$repo/patches/thinlto/drivers.patch"\n'
-    history_step = (
-        'git -C modules fetch --unshallow --no-tags "$(lock vendor_modules url)" '
-        '"refs/heads/$(lock vendor_modules branch)"\n'
-        'git -C modules cat-file -e "' + MODULE_BASE + '^{commit}"\n'
-        'git -C modules merge-base --is-ancestor "' + MODULE_BASE + '" HEAD\n'
-    )
-    if script.count(history_anchor) != 1:
-        raise SystemExit("ThinLTO drivers apply insertion point changed")
-    script = script.replace(history_anchor, history_step + history_anchor, 1)
     checksum_anchor = 'sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"\n'
     checksum_dump = (
         'sha256sum $(awk \'{print $2}\' "$repo/config/thinlto-sources.sha256") '
@@ -96,16 +86,11 @@ def main():
     if script.count(checksum_anchor) != 1:
         raise SystemExit("ThinLTO checksum verification anchor changed")
     script = script.replace(checksum_anchor, checksum_dump + checksum_anchor, 1)
-    old_apply = 'git -C modules apply "$repo/patches/thinlto/drivers.patch"'
-    new_apply = 'git -C modules apply --3way "$repo/patches/thinlto/drivers.patch"'
-    if script.count(old_apply) != 1:
-        raise SystemExit("ThinLTO drivers patch apply command changed")
-    script = script.replace(old_apply, new_apply, 1)
     script_path.write_text(script)
     subprocess.run(["bash", "-n", str(script_path)], check=True)
     print("AMD base verified:", AMD_BASE)
     print("Kernel source remains pinned:", lock["sources"]["kernel"]["revision"])
-    print("External modules advanced on seventeen:", MODULE_HEAD)
+    print("External modules remain pinned to ThinLTO patch base:", MODULE_BASE)
     print("Applied overlay: platform-waipio + legacy ALS/light_events")
     print("Synx Waipio guard is supplied by platform-waipio.patch (no duplicate hunk).")
 
