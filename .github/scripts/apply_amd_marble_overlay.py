@@ -18,10 +18,16 @@ EXPECTED_FILES = {
 INSERT = r'''
 # Marble full-fix overlay: platform/ALS hooks are deliberately applied only
 # after the pinned upstream and ThinLTO source checks have passed.
-git -C src apply --check "$repo/patches/kernel/ufs-resume-rollback.patch"
-git -C src apply "$repo/patches/kernel/ufs-resume-rollback.patch"
-git -C src apply --check "$repo/patches/kernel/ice-resume-clock-cleanup.patch"
-git -C src apply "$repo/patches/kernel/ice-resume-clock-cleanup.patch"
+# The AMD checkout is nested at $GITHUB_WORKSPACE/amd; these two reviewed
+# kernel-only patches live in the parent project checkout, not inside AMD.
+overlay=$(dirname "$repo")
+for patch in ufs-resume-rollback.patch ice-resume-clock-cleanup.patch; do
+    test -s "$overlay/patches/kernel/$patch"
+done
+git -C src apply --check "$overlay/patches/kernel/ufs-resume-rollback.patch"
+git -C src apply "$overlay/patches/kernel/ufs-resume-rollback.patch"
+git -C src apply --check "$overlay/patches/kernel/ice-resume-clock-cleanup.patch"
+git -C src apply "$overlay/patches/kernel/ice-resume-clock-cleanup.patch"
 git -C modules apply --check "$repo/patches/drivers/platform-waipio.patch"
 git -C modules apply "$repo/patches/drivers/platform-waipio.patch"
 git -C modules apply --directory=qcom/opensource/display-drivers --check "$repo/patches/drivers/als/display-hooks.patch"
