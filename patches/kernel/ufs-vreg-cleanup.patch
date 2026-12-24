@@ -10,10 +10,7 @@ On ICE failure, also release lane clocks newly enabled by this attempt.
 Keep the original resume error even if cleanup itself reports an error.
 
 ---
- drivers/ufs/host/ufs-qcom.c | 28 +++++++++++++++++++++++++++---
- 1 file changed, 28 insertions(+), 39 deletions(-)
-
- drivers/ufs/host/ufs-qcom.c | 2 functions changed
+ drivers/ufs/host/ufs-qcom.c | regulator cleanup
  1 file changed, 9 insertions(+), 8 deletions(-)
 
 diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
