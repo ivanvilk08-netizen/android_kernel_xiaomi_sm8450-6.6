@@ -56,7 +56,7 @@ for name in (
 ):
     path = Path("modules/qcom/opensource/display-drivers/msm/dsi") / name
     data = path.read_bytes()
-    path.write_bytes(data.rstrip(b"\\n") + b"\\n")
+    path.write_bytes(data.rstrip(b"\n") + b"\n")
 PY
 # Preserve the stock /dev/light_events ABI expected by legacy userspace.
 git -C modules apply --directory=qcom/opensource/display-drivers --check "$repo/history/patches/private-light-events.patch"
