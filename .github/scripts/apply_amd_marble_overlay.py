@@ -123,8 +123,40 @@ replace_once(
 path.write_text(source[:start] + fn + source[end:])
 print("UFS resume rollback applied with six exact guarded substitutions")
 PY
-git -C src apply --check "$overlay/patches/kernel/ice-resume-clock-cleanup.patch"
-git -C src apply "$overlay/patches/kernel/ice-resume-clock-cleanup.patch"
+# ICE clock cleanup is also applied against the AMD-patched function:
+# resume enables core_clk then iface_clk, so failure unwind must reverse that order.
+python3 - <<'PY'
+from pathlib import Path
+
+path = Path("src/drivers/soc/qcom/ice.c")
+source = path.read_text()
+start = source.index("int qcom_ice_resume(")
+end = source.index("EXPORT_SYMBOL_GPL(qcom_ice_resume)", start)
+fn = source[start:end]
+
+old = (
+    "\tif (err && ice->handle_clks)\n"
+    "\t\tclk_disable_unprepare(ice->core_clk);"
+)
+new = (
+    "\tif (err && ice->handle_clks) {\n"
+    "\t\tclk_disable_unprepare(ice->iface_clk);\n"
+    "\t\tclk_disable_unprepare(ice->core_clk);\n"
+    "\t}"
+)
+if fn.count("err = qcom_ice_wait_bist_status(ice);") != 1:
+    raise SystemExit("ICE resume BIST result is not the expected AMD-patched form; refusing edit")
+if fn.count(old) != 1:
+    raise SystemExit("ICE core-clock failure cleanup changed; refusing edit")
+if "clk_disable_unprepare(ice->iface_clk);" in fn:
+    raise SystemExit("ICE iface-clock cleanup already exists; refusing duplicate edit")
+
+fn = fn.replace(old, new, 1)
+if fn.count("clk_disable_unprepare(ice->iface_clk);") != 1:
+    raise SystemExit("ICE iface-clock unwind postcondition failed")
+path.write_text(source[:start] + fn + source[end:])
+print("ICE resume cleanup applied: iface_clk then core_clk")
+PY
 git -C modules apply --check "$repo/patches/drivers/platform-waipio.patch"
 git -C modules apply "$repo/patches/drivers/platform-waipio.patch"
 # Restore the reviewed display fixes that are present in the AMD source tree
