@@ -11,8 +11,8 @@ pre-existing regulator votes and lane clocks. Keep the original resume
 error if cleanup also fails.
 
 ---
- drivers/ufs/host/ufs-qcom.c | 28 +++++++-
- 1 file changed, 28 insertions(+), -28 deletions(-)
+ drivers/ufs/host/ufs-qcom.c | 106 +++++++++++++++++++++++++++++++----------------
+ 1 file changed, 67 insertions(+), 39 deletions(-)
 
 diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
 --- a/drivers/ufs/host/ufs-qcom.c
