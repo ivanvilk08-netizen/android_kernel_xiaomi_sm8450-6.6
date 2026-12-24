@@ -129,9 +129,9 @@ jobs:
         run: |
           set -euxo pipefail
           python3 -m py_compile ports/marble-6.18/apply_kernelpatch.py
-          python3 ports/marble-6.18/apply_kernelpatch.py \\
-            --source "$GITHUB_WORKSPACE/kernelpatch" \\
-            --image "$RUNNER_TEMP/marble-src/out/nova/diag-v3.25/arch/arm64/boot/Image" \\
+          python3 ports/marble-6.18/apply_kernelpatch.py \
+            --source "$GITHUB_WORKSPACE/kernelpatch" \
+            --image "$RUNNER_TEMP/marble-src/out/nova/diag-v3.25/arch/arm64/boot/Image" \
             --manifest "$RUNNER_TEMP/marble-618-kpm.json"
 
       - name: Build all external driver batches against Nova Module.symvers
