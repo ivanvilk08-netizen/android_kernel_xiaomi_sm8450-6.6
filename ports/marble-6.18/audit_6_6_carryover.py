@@ -109,7 +109,7 @@ gf_open = section(
     "static int gf_open(",
     "#ifdef GF_FASYNC",
 )
-if "\\t\\t\\tmutex_unlock(&device_list_lock);" in gf_open:
+if "\t\t\tmutex_unlock(&device_list_lock);" in gf_open:
     raise SystemExit("FAIL: Goodix TEE still unlocks individual branches before shared unwind")
 
 require(
