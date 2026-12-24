@@ -38,8 +38,8 @@ for patch in sixzone-v17.patch cwb-idle.patch; do
 done
 # This patch is rooted one level above the modules checkout (paths begin
 # with modules/); --directory=.. maps it safely back into this checkout.
-git -C modules apply --directory=.. --check "$repo/patches/drivers/softdep-source-revision.patch"
-git -C modules apply --directory=.. "$repo/patches/drivers/softdep-source-revision.patch"
+git -C modules apply -p2 --check "$repo/patches/drivers/softdep-source-revision.patch"
+git -C modules apply -p2 "$repo/patches/drivers/softdep-source-revision.patch"
 git -C modules apply --directory=qcom/opensource/display-drivers --check "$repo/patches/drivers/als/display-hooks.patch"
 git -C modules apply --directory=qcom/opensource/display-drivers "$repo/patches/drivers/als/display-hooks.patch"
 install -m 0644 "$repo/patches/drivers/als/dsi_display_legacy_als.c" modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
@@ -112,6 +112,41 @@ def main():
     script = script.replace(checksum_anchor, checksum_dump + checksum_anchor, 1)
     script_path.write_text(script)
     subprocess.run(["bash", "-n", str(script_path)], check=True)
+
+    # Fail before compilation if core Marble connectivity/input drivers were
+    # silently dropped by Kconfig or by the external-module packaging stage.
+    build_path = root / "ci/marble-build.py"
+    build_script = build_path.read_text()
+    build_anchor = '    required.update({"CONFIG_FINGERPRINT_XIAOMI_FP=y", "# CONFIG_MI_WIRELESS is not set})\\n'
+    build_checks = '''    required.update({
+        "CONFIG_BT=m", "CONFIG_BT_QCA=m", "CONFIG_BT_HCIUART=m",
+        "CONFIG_BT_HCIUART_QCA=y", "CONFIG_BT_BREDR=y", "CONFIG_BT_LE=y",
+        "CONFIG_FINGERPRINT_FPC_1540=m", "CONFIG_FINGERPRINT_GOODIX_TEE=m",
+        "CONFIG_USB_OTG=y", "CONFIG_USB_DWC3_DUAL_ROLE=y",
+        "CONFIG_USB_ROLE_SWITCH=y", "CONFIG_TYPEC=y",
+    })
+'''
+    if build_script.count(build_anchor) != 1:
+        raise SystemExit("marble-build.py driver-config anchor changed")
+    build_script = build_script.replace(build_anchor, build_anchor + build_checks, 1)
+    build_path.write_text(build_script)
+    subprocess.run(["python3", "-m", "py_compile", str(build_path)], check=True)
+
+    verify_path = root / "ci/marble-verify.py"
+    verify_script = verify_path.read_text()
+    verify_anchor = 'if required != names:\\n    raise ValueError(sorted(required ^ names))\\n'
+    verify_checks = '''required_marble_io = {
+    "btpower.ko", "bt_fm_slim.ko", "btqca.ko", "goodix_ts.ko",
+    "qts.ko", "xiaomi_touch.ko", "fpc1540.ko",
+}
+if not required_marble_io <= names:
+    raise ValueError(f"Missing Marble Bluetooth/touch modules: {sorted(required_marble_io - names)}")
+'''
+    if verify_script.count(verify_anchor) != 1:
+        raise SystemExit("marble-verify.py module-manifest anchor changed")
+    verify_script = verify_script.replace(verify_anchor, verify_anchor + verify_checks, 1)
+    verify_path.write_text(verify_script)
+    subprocess.run(["python3", "-m", "py_compile", str(verify_path)], check=True)
     print("AMD base verified:", AMD_BASE)
     print("Kernel source remains pinned:", lock["sources"]["kernel"]["revision"])
     print("External modules remain pinned to ThinLTO patch base:", MODULE_BASE)
