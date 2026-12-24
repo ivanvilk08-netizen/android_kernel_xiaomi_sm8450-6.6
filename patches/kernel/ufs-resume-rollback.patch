@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: [PATCH] scsi: ufs: qcom: roll back resources on failed resume
+
+The Marble resume fix now propagates regulator, lane-clock and ICE errors.
+However, failures after enabling vddp_ref_clk or parent_vreg leave newly
+acquired regulator votes active. Unwind only resources acquired by this
+resume attempt, preserving votes and lane clocks that were already active.
+
+On ICE failure, also release lane clocks newly enabled by this attempt.
+Keep the original resume error even if cleanup itself reports an error.
+
+---
+ drivers/ufs/host/ufs-qcom.c | 28 +++++++++++++++++++++++++++---
+ 1 file changed, 28 insertions(+), 39 deletions(-)
+
+diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -2111,39 +2111,67 @@
+-static int ufs_qcom_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
+-{
+-	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+-	bool lanes_were_enabled = host->is_lane_clks_enabled;
+-	int err;
+-
+-	if (host->vddp_ref_clk && (hba->rpm_lvl > UFS_PM_LVL_3 ||
+-				   hba->spm_lvl > UFS_PM_LVL_3)) {
+-		err = ufs_qcom_enable_vreg(hba->dev, host->vddp_ref_clk);
+-		if (err) {
+-			dev_err(hba->dev, "UFS resume ref-clock supply: %d\n", err);
+-			return err;
+-		}
+-	}
+-
+-	if (host->parent_vreg) {
+-		err = ufs_qcom_enable_vreg(hba->dev, host->parent_vreg);
+-		if (err) {
+-			dev_err(hba->dev, "UFS resume parent supply: %d\n", err);
+-			return err;
+-		}
+-	}
+-
+-	err = ufs_qcom_enable_lane_clks(host);
+-	if (err)
+-		return err;
+-
+-	err = ufs_qcom_ice_resume(host);
+-	if (err && !lanes_were_enabled)
+-		ufs_qcom_disable_lane_clks(host);
+-
+-	ufs_qcom_log_str(host, "$,%d,%d,%d,%d,%d,%d\n",
+-			pm_op, hba->rpm_lvl, hba->spm_lvl, hba->uic_link_state,
+-			hba->curr_dev_pwr_mode, err);
+-	if (host->dbg_en)
+-		trace_ufs_qcom_resume(dev_name(hba->dev), pm_op, hba->rpm_lvl, hba->spm_lvl,
+-				hba->uic_link_state, hba->curr_dev_pwr_mode, err);
+-	return err;
+-}
++static int ufs_qcom_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
++{
++	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
++	bool lanes_were_enabled = host->is_lane_clks_enabled;
++	bool vddp_was_enabled = host->vddp_ref_clk &&
++				host->vddp_ref_clk->enabled;
++	bool parent_was_enabled = host->parent_vreg &&
++				  host->parent_vreg->enabled;
++	int err, cleanup_err;
++
++	if (host->vddp_ref_clk && (hba->rpm_lvl > UFS_PM_LVL_3 ||
++				   hba->spm_lvl > UFS_PM_LVL_3)) {
++		err = ufs_qcom_enable_vreg(hba->dev, host->vddp_ref_clk);
++		if (err) {
++			dev_err(hba->dev, "UFS resume ref-clock supply: %d\n", err);
++			goto out_rollback;
++		}
++	}
++
++	if (host->parent_vreg) {
++		err = ufs_qcom_enable_vreg(hba->dev, host->parent_vreg);
++		if (err) {
++			dev_err(hba->dev, "UFS resume parent supply: %d\n", err);
++			goto out_rollback;
++		}
++	}
++
++	err = ufs_qcom_enable_lane_clks(host);
++	if (err) {
++		dev_err(hba->dev, "UFS resume lane clocks: %d\n", err);
++		goto out_rollback;
++	}
++
++	err = ufs_qcom_ice_resume(host);
++	if (err) {
++		dev_err(hba->dev, "UFS resume ICE: %d\n", err);
++		goto out_rollback;
++	}
++
++	ufs_qcom_log_str(host, "$,%d,%d,%d,%d,%d,%d\n",
++			pm_op, hba->rpm_lvl, hba->spm_lvl, hba->uic_link_state,
++			hba->curr_dev_pwr_mode, err);
++	if (host->dbg_en)
++		trace_ufs_qcom_resume(dev_name(hba->dev), pm_op, hba->rpm_lvl, hba->spm_lvl,
++				hba->uic_link_state, hba->curr_dev_pwr_mode, err);
++	return err;
++
++out_rollback:
++	if (!lanes_were_enabled)
++		ufs_qcom_disable_lane_clks(host);
++
++	if (host->parent_vreg && !parent_was_enabled) {
++		cleanup_err = ufs_qcom_disable_vreg(hba->dev, host->parent_vreg);
++		if (cleanup_err)
++			dev_err(hba->dev, "UFS resume parent supply rollback: %d\n",
++				cleanup_err);
++	}
++
++	if (host->vddp_ref_clk && !vddp_was_enabled) {
++		cleanup_err = ufs_qcom_disable_vreg(hba->dev, host->vddp_ref_clk);
++		if (cleanup_err)
++			dev_err(hba->dev, "UFS resume ref-clock rollback: %d\n",
++				cleanup_err);
++	}
++
++	return err;
++}
+-- 
+2.43.0
