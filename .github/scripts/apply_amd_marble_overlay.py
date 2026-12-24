@@ -19,6 +19,8 @@ EXPECTED_FILES = {
 INSERT = r'''
 # Marble full-fix overlay: platform/ALS hooks are deliberately applied only
 # after the pinned upstream and ThinLTO source checks have passed.
+git -C src apply --check "$repo/patches/kernel/ice-resume-clock-cleanup.patch"
+git -C src apply "$repo/patches/kernel/ice-resume-clock-cleanup.patch"
 git -C modules apply --check "$repo/patches/drivers/platform-waipio.patch"
 git -C modules apply "$repo/patches/drivers/platform-waipio.patch"
 git -C modules apply --directory=qcom/opensource/display-drivers --check "$repo/patches/drivers/als/display-hooks.patch"
@@ -70,7 +72,7 @@ def main():
     if script.count(old_root) != 1:
         raise SystemExit("marble-sources.sh repository-root anchor changed")
     script = script.replace(old_root, new_root, 1)
-    anchor = 'sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"\ngit -C src apply --check "$repo/patches/kernel/ice-resume-clock-cleanup.patch"\ngit -C src apply "$repo/patches/kernel/ice-resume-clock-cleanup.patch"\n'
+    anchor = 'sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"\n'
     if script.count(anchor) != 1:
         raise SystemExit("ThinLTO checksum insertion point changed")
     script = script.replace(anchor, anchor + INSERT, 1)
