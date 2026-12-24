@@ -14,6 +14,8 @@ Keep the original resume error even if cleanup itself reports an error.
  1 file changed, 24 insertions(+), 15 deletions(-)
 
 diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
 @@ -2113,39 +2113,67 @@
 -static int ufs_qcom_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 -{
