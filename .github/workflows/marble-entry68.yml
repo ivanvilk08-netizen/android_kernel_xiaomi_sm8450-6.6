@@ -52,3 +52,13 @@ jobs:
           path: .github/entry68/updater
           if-no-files-found: error
           retention-days: 14
+      - name: Check the downloadable installer against the tested 68r1 ZIP
+        run: |
+          echo '50ddb5a453ee69666dd35a6fee06d325b0745f85078fb0ddbedab2562948cf2c  Marble68r1.zip' | sha256sum -c -
+      - name: Upload the Recovery ZIP directly without a wrapper archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: .github/entry68/Marble68r1.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
