@@ -181,8 +181,25 @@ grep -q 'MARBLE_LEGACY_ALS' modules/qcom/opensource/display-drivers/msm/Kbuild
 # The only remaining unique hunk is the guarded Waipio pinctrl softdep.
 grep -q '#if !IS_ENABLED(CONFIG_QCOM_MDT_LOADER)' modules/qcom/opensource/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa.c
 grep -q 'MODULE_SOFTDEP("pre: msm-mmrm");' modules/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_probe.c
-git -C modules apply --include='pinctrl/pinctrl-waipio.c' --check "$repo/patches/drivers/softdep-source-revision.patch"
-git -C modules apply --include='pinctrl/pinctrl-waipio.c' "$repo/patches/drivers/softdep-source-revision.patch"
+# The pinctrl hunk belongs to the kernel tree, not the vendor-modules
+# repository. Apply its exact guarded change to the pinned kernel source.
+python3 - <<'PY'
+from pathlib import Path
+
+path = Path("src/drivers/pinctrl/qcom/pinctrl-waipio.c")
+source = path.read_text()
+old = '\\nMODULE_SOFTDEP("pre: qcom_tlmm_vm_irqchip");\\n'
+new = (
+    '\\n#if IS_ENABLED(CONFIG_QCOM_TLMM_VM_IRQCHIP)\\n'
+    'MODULE_SOFTDEP("pre: qcom_tlmm_vm_irqchip");\\n'
+    '#endif\\n'
+)
+if source.count(old) != 1:
+    raise SystemExit("Waipio pinctrl softdep source changed; refusing edit")
+if "CONFIG_QCOM_TLMM_VM_IRQCHIP" in source:
+    raise SystemExit("Waipio pinctrl guard already exists; refusing duplicate edit")
+path.write_text(source.replace(old, new, 1))
+PY
 install -m 0644 "$repo/patches/drivers/als/dsi_display_legacy_als.c" modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
 install -m 0644 "$repo/patches/drivers/als/dsi_display_legacy_als.h" modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.h
 install -m 0644 "$repo/patches/drivers/als/dsi_display_legacy_als_abi.h" modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als_abi.h
@@ -205,7 +222,7 @@ grep -q 'device_create(als_class, NULL, als_devt, NULL, "light_events")' modules
 grep -q 'sde_sixzone_blob_len_valid' modules/qcom/opensource/display-drivers/msm/sde/sde_color_processing.c
 grep -q 'cstate->cwb_enc_mask' modules/qcom/opensource/display-drivers/msm/sde/sde_encoder_phys_wb.c
 grep -q 'CONFIG_QCOM_MDT_LOADER' modules/qcom/opensource/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa.c
-grep -q 'CONFIG_QCOM_TLMM_VM_IRQCHIP' modules/pinctrl/pinctrl-waipio.c
+grep -q 'CONFIG_QCOM_TLMM_VM_IRQCHIP' src/drivers/pinctrl/qcom/pinctrl-waipio.c
 grep -q 'MARBLE_LEGACY_ALS' modules/qcom/opensource/display-drivers/msm/Kbuild
 grep -q 'dsi_display_legacy_als.o' modules/qcom/opensource/display-drivers/msm/Kbuild
 grep -q 'dsi_legacy_als_notify(display, state, value)' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_mi.c
@@ -215,6 +232,7 @@ grep -q 'CONFIG_TOUCHSCREEN_GOODIX_BRL=y' modules/qcom/opensource/touch-drivers/
 grep -q 'CONFIG_QTS_ENABLE=y' modules/qcom/opensource/touch-drivers/config/gki_waipiotouch.conf
 grep -q 'xiaomi_touch_notify_double_tap()' modules/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_gesture.c
 git -C modules diff --check
+git -C src diff --check
 '''
 
 def sha(path):
