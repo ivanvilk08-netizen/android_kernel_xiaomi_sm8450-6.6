@@ -80,8 +80,8 @@ def main():
     script = script.replace(anchor, anchor + INSERT, 1)
     history_anchor = 'git -C modules apply --3way "$repo/patches/thinlto/drivers.patch"\n'
     history_step = (
-        'git -C modules fetch --deepen=32 "$(lock vendor_modules url)" '
-        '"$(lock vendor_modules revision)"\n'
+        'git -C modules fetch --unshallow --no-tags "$(lock vendor_modules url)" '
+        '"refs/heads/$(lock vendor_modules branch)"\n'
         'git -C modules cat-file -e "' + MODULE_BASE + '^{commit}"\n'
         'git -C modules merge-base --is-ancestor "' + MODULE_BASE + '" HEAD\n'
     )
