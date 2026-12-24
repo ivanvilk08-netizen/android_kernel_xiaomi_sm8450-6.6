@@ -157,84 +157,62 @@ if fn.count("clk_disable_unprepare(ice->iface_clk);") != 1:
 path.write_text(source[:start] + fn + source[end:])
 print("ICE resume cleanup applied: iface_clk then core_clk")
 PY
-# Trace each post-overlay assertion so CI identifies the exact missing marker.
-set -x
+# Driver declarations contain literal C pointers and Kbuild metacharacters.
+require_marker() {
+    local rc
+    grep -Fq -- "$1" "$2" || {
+        rc=$?
+        printf 'Marble source check failed in %s (grep %s): %s\n' "$2" "$rc" "$1" >&2
+        return "$rc"
+    }
+}
 # The pinned AMD drivers.patch already contains every hunk from
 # platform-waipio.patch. Re-applying it here is a duplicate and fails because
 # those exact files have already been updated by drivers.patch. Verify the
 # required end state instead; do not apply the same changes twice.
-grep -q 'ifneq ($(CONFIG_ARCH_WAIPIO), y)' modules/qcom/opensource/audio-kernel/Kbuild
-grep -q 'CONFIG_SND_SOC_WSA881X=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
-grep -q 'CONFIG_ARCH_WAIPIO' modules/qcom/opensource/datarmnet/core/Kbuild
-grep -q 'obj-m := frpc-adsprpc.o cdsp-loader.o' modules/qcom/opensource/dsp-kernel/Kbuild
-grep -q 'ifneq ($(CONFIG_ARCH_WAIPIO), y)' modules/qcom/opensource/synx-kernel-v1/msm/Kbuild
-grep -q 'CONFIG_TOUCHSCREEN_GOODIX_BRL=y' modules/qcom/opensource/touch-drivers/config/gki_waipiotouch.conf
-grep -q 'int athdiag_procfs_init(void *scn);' modules/qcom/opensource/wlan/qca-wifi-host-cmn/hif/src/ath_procfs.c
+require_marker 'ifneq ($(CONFIG_ARCH_WAIPIO), y)' modules/qcom/opensource/audio-kernel/Kbuild
+require_marker 'CONFIG_SND_SOC_WSA881X=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
+require_marker 'CONFIG_ARCH_WAIPIO' modules/qcom/opensource/datarmnet/core/Kbuild
+require_marker 'obj-m := frpc-adsprpc.o cdsp-loader.o' modules/qcom/opensource/dsp-kernel/Kbuild
+require_marker 'ifneq ($(CONFIG_ARCH_WAIPIO), y)' modules/qcom/opensource/synx-kernel-v1/msm/Kbuild
+require_marker 'CONFIG_TOUCHSCREEN_GOODIX_BRL=y' modules/qcom/opensource/touch-drivers/config/gki_waipiotouch.conf
+require_marker 'int athdiag_procfs_init(void *scn);' modules/qcom/opensource/wlan/qca-wifi-host-cmn/hif/src/ath_procfs.c
 # The pinned AMD drivers.patch already carries the reviewed sixzone-v17,
 # CWB idle, and legacy ALS display-hook changes. Replaying their standalone
 # patches after it would duplicate hunks against already-modified files.
 # Validate the resulting source instead of applying the same changes twice.
-grep -q 'sde_sixzone_blob_len_valid' modules/qcom/opensource/display-drivers/msm/sde/sde_color_processing.c
-grep -q 'sde_cwb_prepare_target' modules/qcom/opensource/display-drivers/msm/sde/sde_encoder_phys_wb.c
-grep -q 'cstate->cwb_enc_mask' modules/qcom/opensource/display-drivers/msm/sde/sde_encoder_phys_wb.c
-grep -q 'dsi_legacy_als_notify(display, state, value)' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_mi.c
-grep -q 'MARBLE_LEGACY_ALS' modules/qcom/opensource/display-drivers/msm/Kbuild
+require_marker 'sde_sixzone_blob_len_valid' modules/qcom/opensource/display-drivers/msm/sde/sde_color_processing.c
+require_marker 'sde_cwb_prepare_target' modules/qcom/opensource/display-drivers/msm/sde/sde_encoder_phys_wb.c
+require_marker 'cstate->cwb_enc_mask' modules/qcom/opensource/display-drivers/msm/sde/sde_encoder_phys_wb.c
+require_marker 'dsi_legacy_als_notify(display, state, value)' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_mi.c
+require_marker 'MARBLE_LEGACY_ALS' modules/qcom/opensource/display-drivers/msm/Kbuild
 # The AMD drivers patch also carries the IPA and VIDC softdep corrections.
-# The only remaining unique hunk is the guarded Waipio pinctrl softdep.
-grep -q '#if !IS_ENABLED(CONFIG_QCOM_MDT_LOADER)' modules/qcom/opensource/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa.c
-grep -q 'MODULE_SOFTDEP("pre: msm-mmrm");' modules/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_probe.c
-# The pinctrl hunk belongs to the kernel tree, not the vendor-modules
-# repository. Apply its exact guarded change to the pinned kernel source.
+require_marker '#if !IS_ENABLED(CONFIG_QCOM_MDT_LOADER)' modules/qcom/opensource/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa.c
+require_marker 'MODULE_SOFTDEP("pre: msm-mmrm");' modules/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_probe.c
+# AMD's ThinLTO kernel.patch already guards this dependency. Require the
+# exact block once, including the guard, without modifying the hashed file.
 python3 - <<'PY'
 from pathlib import Path
 
 path = Path("src/drivers/pinctrl/qcom/pinctrl-waipio.c")
 source = path.read_text()
-old = '\nMODULE_SOFTDEP("pre: qcom_tlmm_vm_irqchip");\n'
-new = (
-    '\n#if IS_ENABLED(CONFIG_QCOM_TLMM_VM_IRQCHIP)\n'
-    'MODULE_SOFTDEP("pre: qcom_tlmm_vm_irqchip");\n'
-    '#endif\n'
-)
-if source.count(old) != 1:
-    raise SystemExit("Waipio pinctrl softdep source changed; refusing edit")
-if "CONFIG_QCOM_TLMM_VM_IRQCHIP" in source:
-    raise SystemExit("Waipio pinctrl guard already exists; refusing duplicate edit")
-path.write_text(source.replace(old, new, 1))
+dep = 'MODULE_SOFTDEP("pre: qcom_tlmm_vm_irqchip");'
+guarded = f"\n#if IS_ENABLED(CONFIG_QCOM_TLMM_VM_IRQCHIP)\n{dep}\n#endif\n"
+if source.count(guarded) != 1 or source.count(dep) != 1:
+    raise SystemExit(f"{path}: expected exactly one guarded Waipio softdep")
 PY
-install -m 0644 "$repo/patches/drivers/als/dsi_display_legacy_als.c" modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
-install -m 0644 "$repo/patches/drivers/als/dsi_display_legacy_als.h" modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.h
-install -m 0644 "$repo/patches/drivers/als/dsi_display_legacy_als_abi.h" modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als_abi.h
-# Normalize the three new source files: the upstream patch carries an extra
-# empty EOF line in each, which git diff --check correctly rejects.
-python3 - <<'PY'
-from pathlib import Path
-for name in (
-    "dsi_display_legacy_als.c",
-    "dsi_display_legacy_als.h",
-    "dsi_display_legacy_als_abi.h",
-):
-    path = Path("modules/qcom/opensource/display-drivers/msm/dsi") / name
-    data = path.read_bytes()
-    path.write_bytes(data.rstrip(b"\n") + b"\n")
-PY
-# drivers.patch already creates the legacy /dev/light_events node; don't
-# reapply the private-light-events hunk over the already-correct source.
-grep -q 'device_create(als_class, NULL, als_devt, NULL, "light_events")' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
-grep -q 'sde_sixzone_blob_len_valid' modules/qcom/opensource/display-drivers/msm/sde/sde_color_processing.c
-grep -q 'cstate->cwb_enc_mask' modules/qcom/opensource/display-drivers/msm/sde/sde_encoder_phys_wb.c
-grep -q 'CONFIG_QCOM_MDT_LOADER' modules/qcom/opensource/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa.c
-grep -q 'CONFIG_QCOM_TLMM_VM_IRQCHIP' src/drivers/pinctrl/qcom/pinctrl-waipio.c
-grep -q 'MARBLE_LEGACY_ALS' modules/qcom/opensource/display-drivers/msm/Kbuild
-grep -q 'dsi_display_legacy_als.o' modules/qcom/opensource/display-drivers/msm/Kbuild
-grep -q 'dsi_legacy_als_notify(display, state, value)' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_mi.c
-grep -q 'ifneq ($(CONFIG_ARCH_WAIPIO), y)' modules/qcom/opensource/synx-kernel-v1/msm/Kbuild
-grep -q 'cdsp-loader.o' modules/qcom/opensource/dsp-kernel/Kbuild
-grep -q 'CONFIG_TOUCHSCREEN_GOODIX_BRL=y' modules/qcom/opensource/touch-drivers/config/gki_waipiotouch.conf
-grep -q 'CONFIG_QTS_ENABLE=y' modules/qcom/opensource/touch-drivers/config/gki_waipiotouch.conf
-grep -q 'xiaomi_touch_notify_double_tap()' modules/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_gesture.c
+# Preserve the checksum-verified ALS sources from drivers.patch. Standalone
+# snapshots predate the doze, brightness clone and panel information hooks.
+require_marker 'sde_connector_doze_request(primary,' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
+require_marker 'brightness_clone_store(' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
+require_marker 'ssize_t dsi_legacy_panel_info_show(' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.h
+require_marker 'device_create(als_class, NULL, als_devt, NULL, "light_events")' modules/qcom/opensource/display-drivers/msm/dsi/dsi_display_legacy_als.c
+require_marker 'dsi_display_legacy_als.o' modules/qcom/opensource/display-drivers/msm/Kbuild
+require_marker 'CONFIG_QTS_ENABLE=y' modules/qcom/opensource/touch-drivers/config/gki_waipiotouch.conf
+require_marker 'xiaomi_touch_notify_double_tap()' modules/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_gesture.c
 git -C modules diff --check
 git -C src diff --check
+echo "Marble source checks passed (Waipio, WLAN, display, ALS and touch)"
 '''
 
 def sha(path):
