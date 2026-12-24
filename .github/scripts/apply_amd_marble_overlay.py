@@ -143,7 +143,7 @@ def main():
     # silently dropped by Kconfig or by the external-module packaging stage.
     build_path = root / "ci/marble-build.py"
     build_script = build_path.read_text()
-    build_anchor = '    required.update({"CONFIG_FINGERPRINT_XIAOMI_FP=y", "# CONFIG_MI_WIRELESS is not set})\n'
+    build_anchor = '    required.update({"CONFIG_FINGERPRINT_XIAOMI_FP=y", "# CONFIG_MI_WIRELESS is not set"})\n'
     build_checks = '''    required.update({
         "CONFIG_BT=m", "CONFIG_BT_QCA=m", "CONFIG_BT_HCIUART=m",
         "CONFIG_BT_HCIUART_QCA=y", "CONFIG_BT_BREDR=y", "CONFIG_BT_LE=y",
