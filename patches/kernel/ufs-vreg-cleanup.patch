@@ -8,7 +8,7 @@ the regulator is still enabled.
 
 ---
  drivers/ufs/host/ufs-qcom.c | 9 ++++++---
- 1 file changed, 7 insertions(+), 4 deletions(-)
+ 1 file changed, 9 insertions(+), 7 deletions(-)
 
 diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
 --- a/drivers/ufs/host/ufs-qcom.c
@@ -27,7 +27,7 @@ diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
 +				load_err);
  		goto out;
 +	}
-@@ -1711,8 +1715,5 @@ static int ufs_qcom_disable_vreg(struct device *dev, struct ufs_vreg *vreg)
+@@ -1711,7 +1716,4 @@ static int ufs_qcom_disable_vreg(struct device *dev, struct ufs_vreg *vreg)
 -	ret = ufs_qcom_config_vreg(dev, vreg, false);
 -	if (ret)
 -		goto out;
