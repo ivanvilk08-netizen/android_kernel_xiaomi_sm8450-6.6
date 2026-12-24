@@ -21,7 +21,7 @@ INSERT = r'''
 # The AMD checkout is nested at $GITHUB_WORKSPACE/amd; these two reviewed
 # kernel-only patches live in the parent project checkout, not inside AMD.
 overlay=$(dirname "$repo")
-for patch in ufs-resume-rollback.patch ice-resume-clock-cleanup.patch; do
+for patch in ufs-vreg-cleanup.patch ufs-resume-rollback.patch ice-resume-clock-cleanup.patch; do
     test -s "$overlay/patches/kernel/$patch"
 done
 git -C src apply --check "$overlay/patches/kernel/ufs-resume-rollback.patch"
@@ -98,6 +98,19 @@ def main():
     if script.count(old_root) != 1:
         raise SystemExit("marble-sources.sh repository-root anchor changed")
     script = script.replace(old_root, new_root, 1)
+    # Regulator helper cleanup must precede AMD's resume patch; the resume
+    # rollback hunk itself is based on the AMD-patched resume implementation.
+    ufs_anchor = 'git -C src apply "$repo/patches/kernel/ufs-resume.patch"\n'
+    ufs_insert = (
+        'overlay=$(dirname "$repo")\n'
+        'test -s "$overlay/patches/kernel/ufs-vreg-cleanup.patch"\n'
+        'git -C src apply --check "$overlay/patches/kernel/ufs-vreg-cleanup.patch"\n'
+        'git -C src apply "$overlay/patches/kernel/ufs-vreg-cleanup.patch"\n'
+    )
+    if script.count(ufs_anchor) != 1:
+        raise SystemExit("AMD UFS resume patch insertion point changed")
+    script = script.replace(ufs_anchor, ufs_insert + ufs_anchor, 1)
+
     anchor = 'sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"\n'
     if script.count(anchor) != 1:
         raise SystemExit("ThinLTO checksum insertion point changed")
