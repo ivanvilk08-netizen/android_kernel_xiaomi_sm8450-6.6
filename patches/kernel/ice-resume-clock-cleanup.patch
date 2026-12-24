@@ -17,17 +17,16 @@ diff --git a/drivers/soc/qcom/ice.c b/drivers/soc/qcom/ice.c
 index 0000000..0000000 100644
 --- a/drivers/soc/qcom/ice.c
 +++ b/drivers/soc/qcom/ice.c
-@@ -332,6 +332,11 @@ int qcom_ice_resume(struct qcom_ice *ice)
+@@ -332,7 +332,9 @@ int qcom_ice_resume(struct qcom_ice *ice)
  
  	qcom_ice_enable_standard_mode(ice);
  	qcom_ice_hwkm_init(ice);
--	return qcom_ice_wait_bist_status(ice);
-+	err = qcom_ice_wait_bist_status(ice);
+ 	err = qcom_ice_wait_bist_status(ice);
+-	if (err && ice->handle_clks)
 +	if (err && ice->handle_clks) {
 +		clk_disable_unprepare(ice->iface_clk);
-+		clk_disable_unprepare(ice->core_clk);
+ 		clk_disable_unprepare(ice->core_clk);
 +	}
-+	return err;
  }
  EXPORT_SYMBOL_GPL(qcom_ice_resume);
 -- 
