@@ -24,7 +24,7 @@ INSERT = r'''
 # after the pinned upstream and ThinLTO source checks have passed.
 # The AMD checkout is nested at $GITHUB_WORKSPACE/amd; these two reviewed
 # kernel-only patches live in the parent project checkout, not inside AMD.
-overlay=$(dirname "$repo")
+overlay="${GITHUB_WORKSPACE:?missing workspace root}"
 for patch in ufs-vreg-cleanup.patch ufs-resume-rollback.patch ice-resume-clock-cleanup.patch; do
     test -s "$overlay/patches/kernel/$patch"
 done
@@ -120,7 +120,7 @@ def main():
     # rollback hunk itself is based on the AMD-patched resume implementation.
     ufs_anchor = 'git -C src apply "$repo/patches/kernel/ufs-resume.patch"\n'
     ufs_insert = (
-        'overlay=$(dirname "$repo")\n'
+        'overlay="${GITHUB_WORKSPACE:?missing workspace root}"\n'
         'test -s "$overlay/patches/kernel/ufs-vreg-cleanup.patch"\n'
         'git -C src apply --check "$overlay/patches/kernel/ufs-vreg-cleanup.patch"\n'
         'git -C src apply "$overlay/patches/kernel/ufs-vreg-cleanup.patch"\n'
