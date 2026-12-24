@@ -119,15 +119,48 @@ def main():
     # Regulator helper cleanup must precede AMD's resume patch; the resume
     # rollback hunk itself is based on the AMD-patched resume implementation.
     ufs_anchor = 'git -C src apply "$repo/patches/kernel/ufs-resume.patch"\n'
-    ufs_insert = (
-        'overlay="${GITHUB_WORKSPACE:?missing workspace root}"\n'
-        'test -s "$overlay/patches/kernel/ufs-vreg-cleanup.patch"\n'
-        'git -C src apply --check "$overlay/patches/kernel/ufs-vreg-cleanup.patch"\n'
-        'git -C src apply "$overlay/patches/kernel/ufs-vreg-cleanup.patch"\n'
-    )
+    ufs_insert = r'''overlay="${GITHUB_WORKSPACE:?missing workspace root}"
+test -s "$overlay/patches/kernel/ufs-vreg-cleanup.patch"
+python3 - <<'PY'
+from pathlib import Path
+path = Path("src/drivers/ufs/host/ufs-qcom.c")
+source = path.read_text()
+start = source.index("static int ufs_qcom_enable_vreg(")
+mid = source.index("static int ufs_qcom_disable_vreg(", start)
+end = source.index("static int ufs_qcom_mod_min_cpufreq(", mid)
+enable = source[start:mid]
+disable = source[mid:end]
+old_decl = "\\tint ret = 0;"
+if enable.count(old_decl) != 1:
+    raise SystemExit("UFS enable_vreg declaration changed; refusing fuzzy edit")
+enable = enable.replace(old_decl, "\\tint ret = 0, load_err;", 1)
+old_enable = "\\tret = regulator_enable(vreg->reg);\\n\\tif (ret)\\n\\t\\tgoto out;"
+new_enable = ("\\tret = regulator_enable(vreg->reg);\\n"
+              "\\tif (ret) {\\n"
+              "\\t\\tload_err = ufs_qcom_config_vreg(dev, vreg, false);\\n"
+              "\\t\\tif (load_err)\\n"
+              "\\t\\t\\tdev_err(dev, \\"failed to clear regulator load after enable error: %d\\\\n\\",\\n"
+              "\\t\\t\\t\\tload_err);\\n"
+              "\\t\\tgoto out;\\n"
+              "\\t}")
+if enable.count(old_enable) != 1:
+    raise SystemExit("UFS regulator_enable block changed; refusing fuzzy edit")
+enable = enable.replace(old_enable, new_enable, 1)
+old_disable = ("\\tret = ufs_qcom_config_vreg(dev, vreg, false);\\n"
+               "\\tif (ret)\\n"
+               "\\t\\tgoto out;\\n\\n"
+               "\\tvreg->enabled = false;")
+new_disable = ("\\tvreg->enabled = false;\\n"
+               "\\tret = ufs_qcom_config_vreg(dev, vreg, false);")
+if disable.count(old_disable) != 1:
+    raise SystemExit("UFS disable_vreg block changed; refusing fuzzy edit")
+disable = disable.replace(old_disable, new_disable, 1)
+path.write_text(source[:start] + enable + disable + source[end:])
+PY
+'''
     if script.count(ufs_anchor) != 1:
         raise SystemExit("AMD UFS resume patch insertion point changed")
-    script = script.replace(ufs_anchor, ufs_insert + ufs_anchor, 1)
+    script = script.replace(ufs_anchor, ufs_anchor + ufs_insert, 1)
 
     anchor = 'sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"\n'
     if script.count(anchor) != 1:
