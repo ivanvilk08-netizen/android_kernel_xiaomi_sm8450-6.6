@@ -92,15 +92,14 @@ replace_once(
     '\tif (err && !lanes_were_enabled)\n'
     '\t\tufs_qcom_disable_lane_clks(host);',
     '\terr = ufs_qcom_ice_resume(host);\n'
-    '\tif (err) {\n'
-    '\t\tdev_err(hba->dev, "UFS resume ICE: %d\\n", err);\n'
-    '\t\tgoto out_rollback;\n'
-    '\t}',
-    "ICE failure path",
+    '\tif (err && !lanes_were_enabled)\n'
+    '\t\tufs_qcom_disable_lane_clks(host);',
+    "ICE failure path (preserve AMD error logging)",
 )
 
 replace_once(
     '\treturn err;\n}\n',
+    '\tif (err)\n\t\tgoto out_rollback;\n'
     '\treturn err;\n\n'
     'out_rollback:\n'
     '\tif (lanes_enable_attempted && !lanes_were_enabled)\n'
