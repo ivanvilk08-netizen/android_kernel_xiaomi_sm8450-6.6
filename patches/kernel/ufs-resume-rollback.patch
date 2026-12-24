@@ -123,5 +123,49 @@ diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
 +
 +	return err;
 +}
+diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -1680,19 +1680,24 @@
+ static int ufs_qcom_enable_vreg(struct device *dev, struct ufs_vreg *vreg)
+ {
+-	int ret = 0;
++	int ret = 0, load_err;
+ 
+ 	if (vreg->enabled)
+ 		return ret;
+@@
+ 	ret = regulator_enable(vreg->reg);
+-	if (ret)
++	if (ret) {
++		load_err = ufs_qcom_config_vreg(dev, vreg, false);
++		if (load_err)
++			dev_err(dev, "failed to clear regulator load after enable error: %d\n",
++				load_err);
+ 		goto out;
++	}
+ 
+ 	vreg->enabled = true;
+ out:
+ 	return ret;
+ }
+@@ -1700,19 +1700,16 @@
+ static int ufs_qcom_disable_vreg(struct device *dev, struct ufs_vreg *vreg)
+ {
+ 	int ret = 0;
+@@
+ 	ret = regulator_disable(vreg->reg);
+ 	if (ret)
+ 		goto out;
+ 
++	vreg->enabled = false;
+ 	ret = ufs_qcom_config_vreg(dev, vreg, false);
+-	if (ret)
+-		goto out;
+-
+-	vreg->enabled = false;
+ out:
+ 	return ret;
+ }
 -- 
 2.43.0
