@@ -96,7 +96,7 @@ diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
 +out:
 +	return ret;
 +}
-@@ -2111,39 +2111,67 @@
+@@ -2113,39 +2113,67 @@
 -static int ufs_qcom_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 -{
 -	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
