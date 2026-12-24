@@ -157,8 +157,17 @@ if fn.count("clk_disable_unprepare(ice->iface_clk);") != 1:
 path.write_text(source[:start] + fn + source[end:])
 print("ICE resume cleanup applied: iface_clk then core_clk")
 PY
-git -C modules apply --check "$repo/patches/drivers/platform-waipio.patch"
-git -C modules apply "$repo/patches/drivers/platform-waipio.patch"
+# The pinned AMD drivers.patch already contains every hunk from
+# platform-waipio.patch. Re-applying it here is a duplicate and fails because
+# those exact files have already been updated by drivers.patch. Verify the
+# required end state instead; do not apply the same changes twice.
+grep -q 'ifneq ($(CONFIG_ARCH_WAIPIO), y)' modules/qcom/opensource/audio-kernel/Kbuild
+grep -q 'CONFIG_SND_SOC_WSA881X=n' modules/qcom/opensource/audio-kernel/config/waipioauto.conf
+grep -q 'CONFIG_ARCH_WAIPIO' modules/qcom/opensource/datarmnet/core/Kbuild
+grep -q 'obj-m := frpc-adsprpc.o cdsp-loader.o' modules/qcom/opensource/dsp-kernel/Kbuild
+grep -q 'ifneq ($(CONFIG_ARCH_WAIPIO), y)' modules/qcom/opensource/synx-kernel-v1/msm/Kbuild
+grep -q 'CONFIG_TOUCHSCREEN_GOODIX_BRL=y' modules/qcom/opensource/touch-drivers/config/gki_waipiotouch.conf
+grep -q 'int athdiag_procfs_init(void *scn);' modules/qcom/opensource/wlan/qca-wifi-host-cmn/hif/src/ath_procfs.c
 # Restore the reviewed display fixes that are present in the AMD source tree
 # but are not part of its default source-restore sequence.
 for patch in sixzone-v17.patch cwb-idle.patch; do
