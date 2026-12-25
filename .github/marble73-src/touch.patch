@@ -1,0 +1,217 @@
+diff --git a/modules/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_core.c b/modules/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_core.c
+index 7ae131c..5852f92 100644
+--- a/modules/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_core.c
++++ b/modules/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_core.c
+@@ -973,14 +973,18 @@ int goodix_check_ts_id_gpio(struct device *dev)
+ 		return 0;
+ 
+ 	gpio = of_get_named_gpio(dev->of_node, "goodix,ts-id-gpio", 0);
++	if (gpio == -EPROBE_DEFER)
++		return gpio;
+ 	if (gpio < 0)
+ 		return 0;
+ 
+ 	ret = devm_gpio_request_one(dev, gpio, GPIOF_IN, "LCD_ID_DET1");
+-	if (gpio < 0)
+-		return -EINVAL;
++	if (ret)
++		return ret;
+ 
+-	gpio_value = gpio_get_value(gpio);
++	gpio_value = gpio_get_value_cansleep(gpio);
++	if (gpio_value < 0)
++		return gpio_value;
+ 
+ 	ts_info("ts id gpio value=%d\n", gpio_value);
+ 
+@@ -1051,7 +1055,7 @@ static int goodix_parse_dt_resolution(struct device_node *node,
+  * @node: devicetree node
+  * @board_data: pointer to board data structure
+  */
+-static void goodix_parse_dt_panel_id(struct device_node *node,
++static int goodix_parse_dt_panel_id(struct device_node *node,
+ 	struct goodix_ts_board_data *board_data)
+ {
+ 	const char *fw_name, *cfg_name;
+@@ -1060,24 +1064,34 @@ static void goodix_parse_dt_panel_id(struct device_node *node,
+ 
+ 	gpio_a = of_get_named_gpio(node, "goodix,panel-id-gpio-a", 0);
+ 	gpio_b = of_get_named_gpio(node, "goodix,panel-id-gpio-b", 0);
++	/* Preserve single-source DTs. Do not select the secondary firmware
++	 * just because the provider for either ID line is still probing.
++	 */
++	if (gpio_a == -EPROBE_DEFER || gpio_b == -EPROBE_DEFER)
++		return -EPROBE_DEFER;
+ 	if (!gpio_is_valid(gpio_a) || !gpio_is_valid(gpio_b))
+-		return;
++		return 0;
+ 
+-	val_a = gpio_get_value(gpio_a);
+-	val_b = gpio_get_value(gpio_b);
++	val_a = gpio_get_value_cansleep(gpio_a);
++	if (val_a < 0)
++		return val_a;
++	val_b = gpio_get_value_cansleep(gpio_b);
++	if (val_b < 0)
++		return val_b;
+ 	second = !(val_a == 0 && val_b == 1);
+ 
+ 	if (of_property_read_string(node, second ? "goodix,firmware-nameb" :
+ 				    "goodix,firmware-namea", &fw_name) ||
+ 	    of_property_read_string(node, second ? "goodix,config-nameb" :
+ 				    "goodix,config-namea", &cfg_name))
+-		return;
++		return 0;
+ 
+ 	ts_info("panel id gpio a:%d b:%d, firmware %s, config %s",
+ 		val_a, val_b, fw_name, cfg_name);
+ 	strscpy(board_data->fw_name, fw_name, sizeof(board_data->fw_name));
+ 	strscpy(board_data->cfg_bin_name, cfg_name,
+ 		sizeof(board_data->cfg_bin_name));
++	return 0;
+ }
+ 
+ /**
+@@ -1098,6 +1112,8 @@ static int goodix_parse_dt(struct device_node *node,
+ 	}
+ 
+ 	r = of_get_named_gpio(node, "goodix,avdd-gpio", 0);
++	if (r == -EPROBE_DEFER)
++		return r;
+ 	if (r < 0) {
+ 		ts_info("can't find avdd-gpio, use other power supply");
+ 		board_data->avdd_gpio = 0;
+@@ -1107,6 +1123,8 @@ static int goodix_parse_dt(struct device_node *node,
+ 	}
+ 
+ 	r = of_get_named_gpio(node, "goodix,iovdd-gpio", 0);
++	if (r == -EPROBE_DEFER)
++		return r;
+ 	if (r < 0) {
+ 		ts_info("can't find iovdd-gpio, use other power supply");
+ 		board_data->iovdd_gpio = 0;
+@@ -1117,6 +1135,8 @@ static int goodix_parse_dt(struct device_node *node,
+ 
+ #ifndef CONFIG_ARCH_QTI_VM
+ 	r = of_get_named_gpio(node, "goodix,reset-gpio", 0);
++	if (r == -EPROBE_DEFER)
++		return r;
+ 	if (r < 0) {
+ 		ts_err("invalid reset-gpio in dt: %d", r);
+ 		return -EINVAL;
+@@ -1125,6 +1145,8 @@ static int goodix_parse_dt(struct device_node *node,
+ 	board_data->reset_gpio = r;
+ 
+ 	r = of_get_named_gpio(node, "goodix,irq-gpio", 0);
++	if (r == -EPROBE_DEFER)
++		return r;
+ 	if (r < 0) {
+ 		ts_err("invalid irq-gpio in dt: %d", r);
+ 		return -EINVAL;
+@@ -1195,7 +1217,9 @@ static int goodix_parse_dt(struct device_node *node,
+ 	}
+ 
+ 	/* Xiaomi panel id GPIOs override the names above */
+-	goodix_parse_dt_panel_id(node, board_data);
++	r = goodix_parse_dt_panel_id(node, board_data);
++	if (r)
++		return r;
+ 
+ 	/* get xyz resolutions */
+ 	r = goodix_parse_dt_resolution(node, board_data);
+@@ -2502,6 +2526,7 @@ static int goodix_check_dt(struct device_node *np)
+ {
+ 	int i;
+ 	int count;
++	int ret = -ENODEV;
+ 	struct device_node *node;
+ 	struct drm_panel *panel;
+ 
+@@ -2511,15 +2536,19 @@ static int goodix_check_dt(struct device_node *np)
+ 
+ 	for (i = 0; i < count; i++) {
+ 		node = of_parse_phandle(np, "panel", i);
++		if (!node)
++			continue;
+ 		panel = of_drm_find_panel(node);
+ 		of_node_put(node);
+-		if (!IS_ERR(panel)) {
++		if (IS_ERR(panel) && PTR_ERR(panel) == -EPROBE_DEFER)
++			ret = -EPROBE_DEFER;
++		if (!IS_ERR_OR_NULL(panel)) {
+ 			active_panel = panel;
+ 			return 0;
+ 		}
+ 	}
+ 
+-	return PTR_ERR(panel);
++	return ret;
+ }
+ 
+ static int goodix_check_default_tp(struct device_node *dt, const char *prop)
+@@ -2788,6 +2817,8 @@ static int goodix_ts_probe(struct platform_device *pdev)
+ 	if (IS_ENABLED(CONFIG_OF) && bus_interface->dev->of_node) {
+ 		/* parse devicetree property */
+ 		ret = goodix_parse_dt(node, &core_data->board_data);
++		if (ret == -EPROBE_DEFER)
++			return ret;
+ 		if (ret) {
+ 			ts_err("failed parse device info form dts, %d", ret);
+ 			ret = -EINVAL;
+diff --git a/src/kernel/sched/walt/input-boost.c b/src/kernel/sched/walt/input-boost.c
+index 6b8ca41..15d1a86 100644
+--- a/src/kernel/sched/walt/input-boost.c
++++ b/src/kernel/sched/walt/input-boost.c
+@@ -76,7 +76,11 @@ static void boost_adjust_notify(struct cpufreq_policy *policy)
+ 	unsigned int cpu = policy->cpu;
+ 	struct cpu_sync *s = &per_cpu(sync_info, cpu);
+ 	unsigned int ib_min = s->input_boost_min;
+-	struct freq_qos_request *req = &per_cpu(qos_req, cpu);
++	/* policy->cpu may move while a boost is active. Always use
++	 * the same registered request for this shared frequency domain.
++	 */
++	unsigned int owner = cpumask_first(policy->related_cpus);
++	struct freq_qos_request *req = &per_cpu(qos_req, owner);
+ 	int ret;
+ 
+ 	pr_debug("CPU%u policy min before boost: %u kHz\n",
+@@ -87,7 +91,7 @@ static void boost_adjust_notify(struct cpufreq_policy *policy)
+ 
+ 	if (ret < 0)
+ 		pr_err("Failed to update freq constraint in boost_adjust: %d\n",
+-								ib_min);
++								ret);
+ 
+ 	pr_debug("CPU%u policy min after boost: %u kHz\n", cpu, policy->min);
+ }
+@@ -106,8 +110,7 @@ static void update_policy_online(void)
+ 		if (!policy) {
+ 			pr_err("%s: cpufreq policy not found for cpu%d\n",
+ 							__func__, i);
+-			cpus_read_unlock();
+-			return;
++			continue;
+ 		}
+ 
+ 		cpumask_andnot(&online_cpus, &online_cpus,
+@@ -126,13 +129,17 @@ static void do_input_boost_rem(struct work_struct *work)
+ 	/* Reset the input_boost_min for all CPUs in the system */
+ 	pr_debug("Resetting input boost min for all CPUs\n");
+ 	for_each_possible_cpu(i) {
++		struct freq_qos_request *req = &per_cpu(qos_req, i);
++
+ 		i_sync_info = &per_cpu(sync_info, i);
++
+ 		i_sync_info->input_boost_min = 0;
++		/* Even a fully offline policy retains its installed minimum. */
++		if (freq_qos_request_active(req) &&
++		    freq_qos_update_request(req, FREQ_QOS_MIN_DEFAULT_VALUE) < 0)
++			pr_err_ratelimited("failed to release CPU%u input minimum\n", i);
+ 	}
+ 
+-	/* Update policies for all online CPUs */
+-	update_policy_online();
+-
+ 	if (sched_boost_active) {
+ 		ret = sched_set_boost(0);
+ 		if (ret)
