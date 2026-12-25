@@ -9,7 +9,7 @@ permissions:
 env:
   BUILD_ID: '51582236980'
   BUILD_SHA: '417f5814bdd0881dd9a6e43caaccdb59114991ea'
-  ZIP: Marble-6.6.165-69-Universal-Ports-Skyward.zip
+  PACKAGE_ZIP: Marble-6.6.165-69-Universal-Ports-Skyward.zip
 jobs:
   package:
     runs-on: ubuntu-24.04-arm
@@ -84,12 +84,12 @@ jobs:
           cp ../marble69/os3.py .
           python3 ../marble69/prepare.py vendor
           python3 os3.py
-          mv Marble68-OS3-3xx-test.zip "$ZIP"
-          sed -i "s/Marble68-OS3-3xx-test.zip/$ZIP/g" test_os3.py
-          sed -i "s/Marble68r2.zip/$ZIP/g" rollback.py
-          sed "s/Marble68r1.zip/$ZIP/g" ../entry68/smoke.py > smoke.py
-          unzip -p "$ZIP" META-INF/com/google/android/update-binary > updater
-          unzip -p "$ZIP" tools/busybox > busybox
+          mv Marble68-OS3-3xx-test.zip "$PACKAGE_ZIP"
+          sed -i "s/Marble68-OS3-3xx-test.zip/$PACKAGE_ZIP/g" test_os3.py
+          sed -i "s/Marble68r2.zip/$PACKAGE_ZIP/g" rollback.py
+          sed "s/Marble68r1.zip/$PACKAGE_ZIP/g" ../entry68/smoke.py > smoke.py
+          unzip -p "$PACKAGE_ZIP" META-INF/com/google/android/update-binary > updater
+          unzip -p "$PACKAGE_ZIP" tools/busybox > busybox
           chmod +x updater
           sudo python3 smoke.py
           python3 rollback.py
@@ -99,13 +99,13 @@ jobs:
           set -euo pipefail
           cd ../recovery68r2
           cp ../marble68/{erofs_test.py,mkfs.sh} .
-          ln -s "$ZIP" build68.zip
-          unzip -q "$ZIP" 'runtime/*' -d trial
+          ln -s "$PACKAGE_ZIP" build68.zip
+          unzip -q "$PACKAGE_ZIP" 'runtime/*' -d trial
           chmod +x mkfs.sh trial/runtime/lib/ld-linux-aarch64.so.1 trial/runtime/bin/mkfs.erofs.real
           python3 -u erofs_test.py
           python3 -u vendor_test.py
-          unzip -tq "$ZIP"
-          sha256sum "$ZIP" | tee SHA256SUMS
+          unzip -tq "$PACKAGE_ZIP"
+          sha256sum "$PACKAGE_ZIP" | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: env.BUILD_ID != '51582236980'
         with:
