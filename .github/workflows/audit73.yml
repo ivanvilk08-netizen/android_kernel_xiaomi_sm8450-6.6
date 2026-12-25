@@ -1,0 +1,38 @@
+name: Marble 73 compare overlay hardware
+on:
+  push:
+    branches: [work/marble73-touch]
+    paths: ['.github/workflows/audit73.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release view marble-6.6.165-hypert-os406-skyward-fullfix-51318433729-1 -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[]|[.name,.digest]'
+          command -v dtc || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
+          for item in marble-6.6.165-72-walt-skyward/Marble-6.6.165-72-Universal-Ports-Skyward.zip marble-6.6.165-hypert-os406-skyward-fullfix-51318433729-1/Marble-6.6.165-HyperT-OS4.0.6-Skyward-fullfix.zip; do
+            curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/$item" -o base.zip
+            sha256sum base.zip
+            python3 - <<'PY'
+          import zipfile,struct,hashlib,subprocess,re
+          with zipfile.ZipFile("base.zip") as z:
+              for n in z.namelist():
+                  if 'dtbo' not in n.lower() or n.endswith('/'):continue
+                  b=z.read(n)
+                  print(n,len(b),hashlib.sha256(b).hexdigest())
+                  if not b.startswith(bytes.fromhex('d7b7ab1e')):print(b[:16]);continue
+                  magic,total,h,e,num,off=struct.unpack_from(">6I",b)
+                  for i in range(num):
+                      size,pos,*ids=struct.unpack_from(">8I",b,off+e*i)
+                      buf=b[pos:pos+size]
+                      s=subprocess.check_output(['dtc','-qqq','-I','dtb','-O','dts'],input=buf).decode()
+                      print('ENTRY',i,ids,hashlib.sha256(buf).hexdigest()[:16],s[:360])
+                      for l in s.splitlines():
+                          if re.search('goodix|focaltech|novatek|synaptics|xiaomi,touch|touchscreen|mdss-dsi-panel-name = "xiaomi|qcom,board-id|qcom,msm-id|xiaomi,board|xiaomi,hw|himax|fts_ts|marble',l,re.I):print(l.strip()[:200])
+          PY
+          done
