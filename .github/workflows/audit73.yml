@@ -35,23 +35,28 @@ jobs:
            for i,tree in enumerate(gettrees(base)):
             print('PAIR',name,i,len(tree),hashlib.sha256(tree).hexdigest()[:16],flush=True)
             Path('tree.dtb').write_bytes(tree)
+            print('BASE',run(['fdtget','tree.dtb','/','compatible']),run(['fdtget','-tx','tree.dtb','/','qcom,msm-id']))
+            if b'qcom,ukee' not in tree:continue
             Path('touch.dtbo').write_bytes(overlay)
-            r=subprocess.run(['fdtoverlay','-i','tree.dtb','-o','merged.dtb','touch.dtbo'])
-            if r.returncode:continue
+            t=run(['dtc','-qqq','-I','dtb','-O','dts','touch.dtbo']).decode()
+            a=t.index('m16t-touch@0 {')
+            print(t[a-130:a+1560])
+            print([l.strip() for l in t.splitlines() if 'qcom,msm-id =' in l][:1])
+            run(['fdtoverlay','-i','tree.dtb','-o','merged.dtb','touch.dtbo'])
             s=run(['dtc','-qqq','-I','dtb','-O','dts','merged.dtb']).decode()
-            print(s[:420])
-            for m in re.finditer(r'compatible = "goodix,gt9916S";',s):
-             x=s.rfind('{',0,m.start())
-             print(s[x-24:s.index('};',x)+2][:2200])
-            for l in s.splitlines():
-             if 'qcom,mdss-dsi-panel-name = "xiaomi 36' in l or 'qcom,dsi-pref-prim-pan' in l or 'touch-active =' in l:print(l[:180])
+            refs=re.search(r'm16t-touch@0 \{\s+panel = <(.*?)>',s)[1]
+            for id in refs.split():
+             a=s.index('phandle = <'+id+'>')
+             first=s.rfind('{',0,a)
+             last=s.index('};',a)
+             print('PANEL',id,s[first-64:first],re.findall(r'(?:qcom,mdss-dsi-panel-name|status|compatible) = [^;]*;',s[first:last])[:6])
           with zipfile.ZipFile(sys.argv[1]) as z:
            for n in z.namelist():
             if n.startswith('hardware/') or n.endswith(('/dtbo','/dtb')):
              data=z.read(n);print(n,len(data),hashlib.sha256(data).hexdigest())
-            if n.endswith('stage.py'):
+            if n.endswith('stage.py') and 'hardware/universal-ports-dtbo' not in z.namelist():
              s=z.read(n).decode()
-             print(s[s.find('    exact = not prefix'):][:850])
+             print('METHOD', [l for l in s.splitlines() if 'dtbo' in l.lower() and any(k in l for k in ['target(', 'member =','copy_member','payload(', 'hardware/'])])
              print(s[s.find('def prepare_dtbo_payload'):][:1250])
            if 'hardware/universal-ports-dtbo' in z.namelist():
             for prefix in ['profiles/hypert-os406-marble/','profiles/os2-215-marble/','']:
