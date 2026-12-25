@@ -3,8 +3,10 @@ name: Marble 6.6.165 AMD full rebuild
 
 on:
   push:
-    branches: [seventeen, work/marble-6.6-balanced-tuning-20261224]
+    branches: [work/marble69-walt-qos]
     paths:
+      - "patches/kernel/walt-input-qos.patch"
+      - ".github/scripts/walt-qos.c.in"
       - ".github/workflows/build-marble-amd.yml"
       - ".github/scripts/apply_amd_marble_overlay.py"
       - "patches/kernel/ice-resume-clock-cleanup.patch"
@@ -114,6 +116,20 @@ jobs:
       - name: Restore pinned sources and AOSP Clang
         working-directory: amd
         run: bash ci/marble-sources.sh
+
+      - name: Apply WALT input QoS fix and exercise shared policies
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/marble/src"
+          patch="$GITHUB_WORKSPACE/patches/kernel/walt-input-qos.patch"
+          git -C "$src" apply --check "$patch"
+          git -C "$src" apply "$patch"
+          sed -n '/^int input_boost_init(void)/,/^}/p' "$src/kernel/sched/walt/input-boost.c" > init.c
+          sed '/@INIT@/{r init.c
+          d;}' .github/scripts/walt-qos.c.in > test-qos.c
+          gcc -Wall -Werror test-qos.c -o test-qos
+          ./test-qos
 
       - name: Upload ThinLTO source checksum diagnostics
         if: always()
