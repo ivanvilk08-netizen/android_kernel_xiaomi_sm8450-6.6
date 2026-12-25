@@ -15,57 +15,28 @@ jobs:
           set -eu
           gh release view marble-6.6.165-hypert-os406-skyward-fullfix-51318433729-1 -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[]|[.name,.digest]'
           command -v dtc || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
-          for item in marble-6.6.165-72-walt-skyward/Marble-6.6.165-72-Universal-Ports-Skyward.zip marble-6.6.165-hypert-os406-skyward-fullfix-51318433729-1/Marble-6.6.165-HyperT-OS4.0.6-Skyward-fixed.zip marble-6.6.165-hypert-os406-skyward-fullfix-51318433729-1/Marble-6.6.165-HyperT-OS4.0.6-Skyward-fullfix.zip; do
+          for item in marble-6.6.165-72-walt-skyward/Marble-6.6.165-72-Universal-Ports-Skyward.zip; do
             curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/$item" -o base.zip
             sha256sum base.zip
             python3 - base.zip <<'PY'
           import zipfile,struct,hashlib,subprocess,re,io,json,sys
-          from pathlib import Path
-          run=subprocess.check_output
-          def gettrees(b):
-           off=0
-           while off<len(b):
-            off=b.find(b'\xd0\x0d\xfe\xed',off)
-            if off<0:break
-            size=struct.unpack_from('>I',b,off+4)[0]
-            assert size>=40 and off+size<=len(b)
-            yield b[off:off+size]
-            off+=size
-          def audit(base,overlay,name):
-           for i,tree in enumerate(gettrees(base)):
-            print('PAIR',name,i,len(tree),hashlib.sha256(tree).hexdigest()[:16],flush=True)
-            Path('tree.dtb').write_bytes(tree)
-            print('BASE',run(['fdtget','tree.dtb','/','compatible']),run(['fdtget','-tx','tree.dtb','/','qcom,msm-id']))
-            if b'qcom,ukee' not in tree:continue
-            Path('touch.dtbo').write_bytes(overlay)
-            t=run(['dtc','-qqq','-I','dtb','-O','dts','touch.dtbo']).decode()
-            a=t.index('m16t-touch@0 {')
-            print(t[a-130:a+1560])
-            print([l.strip() for l in t.splitlines() if 'qcom,msm-id =' in l][:1])
-            run(['fdtoverlay','-i','tree.dtb','-o','merged.dtb','touch.dtbo'])
-            s=run(['dtc','-qqq','-I','dtb','-O','dts','merged.dtb']).decode()
-            refs=re.search(r'm16t-touch@0 \{\s+panel = <(.*?)>',s)[1]
-            for id in refs.split():
-             a=s.index('phandle = <'+id+'>')
-             first=s.rfind('{',0,a)
-             last=s.index('};',a)
-             print('PANEL',id,s[first-64:first],re.findall(r'(?:qcom,mdss-dsi-panel-name|status|compatible) = [^;]*;',s[first:last])[:6])
-          with zipfile.ZipFile(sys.argv[1]) as z:
+          with zipfile.ZipFile("base.zip") as z:
            for n in z.namelist():
-            if n.startswith('hardware/') or n.endswith(('/dtbo','/dtb')):
-             data=z.read(n);print(n,len(data),hashlib.sha256(data).hexdigest())
-            if n.endswith('stage.py') and 'hardware/universal-ports-dtbo' not in z.namelist():
+            if n.endswith('profile.json'):
+             p=json.loads(z.read(n))
+             print(n,{k:v for k,v in p.items() if 'dtbo' in k or k=='trees'})
+            if n.endswith('compat.py') or n.endswith('/stage.py'):
              s=z.read(n).decode()
-             print('METHOD', [l for l in s.splitlines() if 'dtbo' in l.lower() and any(k in l for k in ['target(', 'member =','copy_member','payload(', 'hardware/'])])
-             print(s[s.find('def prepare_dtbo_payload'):][:1250])
-           if 'hardware/universal-ports-dtbo' in z.namelist():
-            for prefix in ['profiles/hypert-os406-marble/','profiles/os2-215-marble/','']:
-             if prefix:base=z.read(prefix+'dtb')
-             else:
-              with zipfile.ZipFile(io.BytesIO(z.read('payload/nova/components.zip'))) as c:
-               base=c.read(json.loads(c.read('recipe.json'))['vendor_boot']['dtb'])
-             raw=z.read(prefix+'dtbo' if prefix else 'hardware/universal-ports-dtbo')
-             overlay=list(gettrees(raw))[0]
-             audit(base,overlay,prefix or 'generic')
+             for f in ('dtbo_fingerprint','validate_profile_source','prepare_dtbo_payload'):
+              a=s.find('def '+f+'(')
+              if a>=0:print(s[a:s.index('\ndef ',a+4)])
+            if n.endswith('/dtbo') or n.endswith('ports-dtbo'):
+             b=z.read(n)
+             head=struct.unpack_from('>8I',b)
+             row=struct.unpack_from('>8I',b,head[5])
+             print(n,head,row,b[-32:].hex())
+             if head[4]!=1:continue
+             s=subprocess.check_output(['dtc','-qqq','-I','dtb','-O','dts'],input=b[row[1]:row[1]+row[0]]).decode()
+             print([l.strip() for l in s.splitlines() if 'panel = <' in l or 'm16t-touch@0' in l or 'miboard-id' in l][:20])
           PY
           done
