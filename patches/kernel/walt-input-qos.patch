@@ -1,0 +1,48 @@
+diff --git a/kernel/sched/walt/input-boost.c b/kernel/sched/walt/input-boost.c
+index 516e170..84424bd 100644
+--- a/kernel/sched/walt/input-boost.c
++++ b/kernel/sched/walt/input-boost.c
+@@ -122,7 +122,7 @@ static void do_input_boost_rem(struct work_struct *work)
+ 
+ 	if (sched_boost_active) {
+ 		ret = sched_set_boost(0);
+-		if (!ret)
++		if (ret)
+ 			pr_err("input-boost: sched boost disable failed\n");
+ 		sched_boost_active = false;
+ 	}
+@@ -285,18 +285,30 @@ int input_boost_init(void)
+ 		if (!policy) {
+ 			pr_err("%s: cpufreq policy not found for cpu%d\n",
+ 							__func__, cpu);
+-			return -ESRCH;
++			ret = -ESRCH;
++			goto unwind;
+ 		}
+ 
+ 		ret = freq_qos_add_request(&policy->constraints, req,
+-						FREQ_QOS_MIN, policy->min);
++						FREQ_QOS_MIN, FREQ_QOS_MIN_DEFAULT_VALUE);
++		cpufreq_cpu_put(policy);
+ 		if (ret < 0) {
+ 			pr_err("%s: Failed to add freq constraint (%d)\n",
+ 							__func__, ret);
+-			return ret;
++			goto unwind;
+ 		}
+ 	}
+ 
+ 	ret = input_register_handler(&inputboost_input_handler);
+-	return 0;
++	if (!ret)
++		return 0;
++
++unwind:
++	for_each_possible_cpu(cpu) {
++		req = &per_cpu(qos_req, cpu);
++		if (freq_qos_request_active(req))
++			freq_qos_remove_request(req);
++	}
++	destroy_workqueue(input_boost_wq);
++	return ret;
+ }
