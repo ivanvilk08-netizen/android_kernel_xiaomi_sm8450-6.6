@@ -1,0 +1,181 @@
+diff --git a/src/drivers/devfreq/governor_msm_adreno_tz.c b/src/drivers/devfreq/governor_msm_adreno_tz.c
+index 31906d1..2499097 100644
+--- a/src/drivers/devfreq/governor_msm_adreno_tz.c
++++ b/src/drivers/devfreq/governor_msm_adreno_tz.c
+@@ -149,7 +149,7 @@ static ssize_t mod_percent_store(struct device *dev,
+ 	if (ret)
+ 		return ret;
+ 
+-	priv->mod_percent = clamp_t(u32, val, 10, 1000);
++	WRITE_ONCE(priv->mod_percent, clamp_t(u32, val, 10, 1000));
+ 
+ 	return count;
+ }
+@@ -160,7 +160,7 @@ static ssize_t mod_percent_show(struct device *dev,
+ 	struct devfreq *devfreq = to_devfreq(dev);
+ 	struct devfreq_msm_adreno_tz_data *priv = devfreq->data;
+ 
+-	return scnprintf(buf, PAGE_SIZE, "%u\n", priv->mod_percent);
++	return scnprintf(buf, PAGE_SIZE, "%u\n", READ_ONCE(priv->mod_percent));
+ }
+ 
+ static DEVICE_ATTR_RO(gpu_load);
+@@ -355,6 +355,18 @@ static inline int devfreq_get_freq_level(struct devfreq *devfreq,
+ 	return -EINVAL;
+ }
+ 
++/* A sustained light frame stream can keep a high clock even when TZ
++ * asks to hold. Only release one nonzero step on very light windows.
++ * Never override an explicit DCVS decision or a recent burst.
++ */
++static bool marble_light_window(u64 total, u64 busy, u64 recent, u64 work,
++				unsigned int profile)
++{
++	return profile <= 1 && total >= 33334 && recent >= FLOOR &&
++		busy && busy < 5000 && busy * 100 <= total * 4 &&
++		work <= busy && work * 100 <= recent * 4;
++}
++
+ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
+ {
+ 	int result = 0;
+@@ -378,7 +390,7 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
+ 	priv->bin.total_time += stats->total_time;
+ 
+ 	/* Update gpu busy time as per mod_percent */
+-	busy_time = stats->busy_time * priv->mod_percent;
++	busy_time = (u64)stats->busy_time * READ_ONCE(priv->mod_percent);
+ 	do_div(busy_time, 100);
+ 
+ 	/* busy_time should not go over total_time */
+@@ -407,6 +419,7 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
+ 		priv->bin.busy_time = 0;
+ 		level = devfreq_get_freq_level(devfreq, stats->current_frequency);
+ 		if (level >= 0 && level + 1 < devfreq->profile->max_state &&
++		    devfreq->profile->freq_table[level + 1] &&
+ 		    devfreq->profile->freq_table[level + 1] < *freq)
+ 			*freq = devfreq->profile->freq_table[level + 1];
+ 		priv->bin.total_time = 0;
+@@ -427,7 +440,9 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
+ 
+ 	level = devfreq_get_freq_level(devfreq, stats->current_frequency);
+ 	if (level < 0) {
+-		pr_err(TAG "bad freq %ld\n", stats->current_frequency);
++		priv->bin.total_time = 0;
++		priv->bin.busy_time = 0;
++		pr_err_ratelimited(TAG "bad freq %ld\n", stats->current_frequency);
+ 		return level;
+ 	}
+ 
+@@ -443,6 +458,14 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
+ 			priv->bin.busy_time, context_count, priv);
+ 	}
+ 
++	if (!val && level + 1 < devfreq->profile->max_state &&
++	    devfreq->profile->freq_table[level + 1] &&
++	    devfreq->profile->freq_table[level + 1] < *freq &&
++	    marble_light_window(priv->bin.total_time, priv->bin.busy_time,
++				stats->total_time, stats->busy_time,
++				READ_ONCE(marble_profile)))
++		val = 1;
++
+ 	priv->bin.total_time = 0;
+ 	priv->bin.busy_time = 0;
+ 
+@@ -463,7 +486,7 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
+ static int __tz_init(struct devfreq *devfreq)
+ {
+ 	struct devfreq_msm_adreno_tz_data *priv;
+-	unsigned int tz_pwrlevels[MSM_ADRENO_MAX_PWRLEVELS + 1];
++	unsigned int tz_pwrlevels[MSM_ADRENO_MAX_PWRLEVELS + 1] = { 0 };
+ 	int i, out, ret;
+ 	unsigned int version;
+ 
+@@ -483,6 +506,9 @@ static int __tz_init(struct devfreq *devfreq)
+ 	priv = devfreq->data;
+ 
+ 	out = 1;
++	if (!priv || !devfreq->profile->max_state ||
++	    !devfreq->profile->freq_table || !devfreq->profile->freq_table[0])
++		return -EINVAL;
+ 	if (devfreq->profile->max_state < ARRAY_SIZE(tz_pwrlevels)) {
+ 		for (i = 0; i < devfreq->profile->max_state; i++)
+ 			tz_pwrlevels[out++] = devfreq->profile->freq_table[i];
+diff --git a/src/kernel/sched/walt/input-boost.c b/src/kernel/sched/walt/input-boost.c
+index 15d1a86..17629e9 100644
+--- a/src/kernel/sched/walt/input-boost.c
++++ b/src/kernel/sched/walt/input-boost.c
+@@ -151,8 +151,12 @@ static void do_input_boost_rem(struct work_struct *work)
+ static void do_input_boost(struct work_struct *work)
+ {
+ 	unsigned int cpu, ret;
++	unsigned int duration = READ_ONCE(sysctl_input_boost_ms);
++	unsigned int boost = READ_ONCE(sysctl_sched_boost_on_input);
+ 	struct cpu_sync *i_sync_info;
+ 
++	if (!duration)
++		return;
+ 	cancel_delayed_work_sync(&input_boost_rem);
+ 	if (sched_boost_active) {
+ 		sched_set_boost(0);
+@@ -163,15 +167,15 @@ static void do_input_boost(struct work_struct *work)
+ 	pr_debug("Setting input boost min for all CPUs\n");
+ 	for_each_possible_cpu(cpu) {
+ 		i_sync_info = &per_cpu(sync_info, cpu);
+-		i_sync_info->input_boost_min = sysctl_input_boost_freq[cpu];
++		i_sync_info->input_boost_min = READ_ONCE(sysctl_input_boost_freq[cpu]);
+ 	}
+ 
+ 	/* Update policies for all online CPUs */
+ 	update_policy_online();
+ 
+ 	/* Enable scheduler boost to migrate tasks to big cluster */
+-	if (sysctl_sched_boost_on_input > 0) {
+-		ret = sched_set_boost(sysctl_sched_boost_on_input);
++	if (boost > 0) {
++		ret = sched_set_boost(boost);
+ 		if (ret)
+ 			pr_err("input-boost: sched boost enable failed\n");
+ 		else
+@@ -179,7 +183,22 @@ static void do_input_boost(struct work_struct *work)
+ 	}
+ 
+ 	queue_delayed_work(input_boost_wq, &input_boost_rem,
+-					msecs_to_jiffies(sysctl_input_boost_ms));
++					msecs_to_jiffies(duration));
++}
++
++/* An MT-B panel reports a tracking ID for each new contact. Position,
++ * pressure and slot changes within that contact do not need another
++ * CPU minimum. The input subsystem still forwards every sample to apps.
++ */
++static bool marble_repeat_touch(struct input_dev *dev, unsigned int type,
++				unsigned int code)
++{
++	unsigned int profile = READ_ONCE(marble_profile);
++
++	if (profile > 1 || type != EV_ABS || code == ABS_MT_TRACKING_ID)
++		return false;
++	return test_bit(INPUT_PROP_DIRECT, dev->propbit) &&
++		test_bit(ABS_MT_TRACKING_ID, dev->absbit);
+ }
+ 
+ static void inputboost_input_event(struct input_handle *handle,
+@@ -193,12 +212,16 @@ static void inputboost_input_event(struct input_handle *handle,
+ 	 * not new input. Keep motion, press, repeat and multitouch starts.
+ 	 */
+ 	if (type == EV_SYN || type == EV_MSC ||
++	    marble_repeat_touch(handle->dev, type, code) ||
+ 	    (type == EV_KEY && !value) ||
+ 	    (type == EV_ABS && code == ABS_MT_TRACKING_ID && value < 0))
+ 		return;
+ 
++	if (!READ_ONCE(sysctl_input_boost_ms))
++		return;
++
+ 	for_each_possible_cpu(cpu) {
+-		if (sysctl_input_boost_freq[cpu] > 0) {
++		if (READ_ONCE(sysctl_input_boost_freq[cpu]) > 0) {
+ 			enabled = 1;
+ 			break;
+ 		}
