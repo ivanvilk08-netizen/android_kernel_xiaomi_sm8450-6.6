@@ -1,0 +1,101 @@
+diff --git a/modules/qcom/opensource/graphics-kernel/kgsl_pwrscale.c b/modules/qcom/opensource/graphics-kernel/kgsl_pwrscale.c
+index f0def2b..987325d 100644
+--- a/modules/qcom/opensource/graphics-kernel/kgsl_pwrscale.c
++++ b/modules/qcom/opensource/graphics-kernel/kgsl_pwrscale.c
+@@ -489,22 +489,18 @@ static int kgsl_busmon_target(struct device *dev, unsigned long *freq, u32 flags
+ 	else if (pwr_level->bus_freq + pwr->bus_mod > pwr_level->bus_max)
+ 		pwr->bus_mod = pwr_level->bus_max - pwr_level->bus_freq;
+ 
+-	/* Update bus vote if AB or IB is modified */
+-	if ((pwr->bus_mod != b) || (pwr->bus_ab_mbytes != ab_mbytes)) {
++	/* Compare the effective vote, including transitions into and out
++	 * of the lowest thermal level. Keep single-level devices unchanged.
++	 */
++	if (pwr->num_pwrlevels > 1 &&
++	    (READ_ONCE(pwr->thermal_pwrlevel) == pwr->num_pwrlevels - 1 ||
++	     READ_ONCE(pwr->pmqos_max_pwrlevel) == pwr->num_pwrlevels - 1))
++		ab_mbytes = 0;
++
++	if (pwr->bus_mod != b || pwr->bus_ab_mbytes != ab_mbytes ||
++	    pwr->bus_percent_ab != device->pwrscale.bus_profile.percent_ab) {
+ 		pwr->bus_percent_ab = device->pwrscale.bus_profile.percent_ab;
+-		/*
+-		 * When gpu is thermally throttled to its lowest power level,
+-		 * drop GPU's AB vote as a last resort to lower CX voltage and
+-		 * to prevent thermal reset.
+-		 * Ignore this check when only single power level in use to
+-		 * avoid setting default AB vote in normal situations too.
+-		 */
+-		if ((pwr->thermal_pwrlevel != pwr->num_pwrlevels - 1 &&
+-			pwr->pmqos_max_pwrlevel != pwr->num_pwrlevels - 1) ||
+-			pwr->num_pwrlevels == 1)
+-			pwr->bus_ab_mbytes = ab_mbytes;
+-		else
+-			pwr->bus_ab_mbytes = 0;
++		pwr->bus_ab_mbytes = ab_mbytes;
+ 		kgsl_bus_update(device, KGSL_BUS_VOTE_ON);
+ 	}
+ 
+diff --git a/modules/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_power.c b/modules/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_power.c
+index 8bf9b83..4182bee 100644
+--- a/modules/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_power.c
++++ b/modules/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_power.c
+@@ -2905,6 +2905,13 @@ static int __wlan_hdd_cfg80211_set_power_mgmt(struct wiphy *wiphy,
+ 	}
+ 
+ 	status = wlan_hdd_set_powersave(adapter, allow_power_save, timeout);
++	/* A rejected full-power request must not acquire a new DHCP
++	 * suspend blocker. Still release protection on DHCP completion.
++	 */
++	if (status && !allow_power_save) {
++		hdd_exit();
++		return status;
++	}
+ 
+ 	if (hdd_cm_is_vdev_associated(adapter)) {
+ 		hdd_debug("vdev mode %d enable dhcp protection",
+diff --git a/src/drivers/devfreq/governor_msm_adreno_tz.c b/src/drivers/devfreq/governor_msm_adreno_tz.c
+index 0c2136c..5fe8903 100644
+--- a/src/drivers/devfreq/governor_msm_adreno_tz.c
++++ b/src/drivers/devfreq/governor_msm_adreno_tz.c
+@@ -377,6 +377,20 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
+ 
+ 	/* Update the GPU load statistics */
+ 	compute_work_load(stats, priv, devfreq);
++
++	/* After an entirely idle window, release one GPU level. Keep
++	 * nonzero work on the original DCVS path, including short bursts.
++	 */
++	if (stats->total_time && !priv->bin.busy_time &&
++	    priv->bin.total_time >= CEILING) {
++		level = devfreq_get_freq_level(devfreq, stats->current_frequency);
++		if (level >= 0 && level + 1 < devfreq->profile->max_state &&
++		    devfreq->profile->freq_table[level + 1] < *freq)
++			*freq = devfreq->profile->freq_table[level + 1];
++		priv->bin.total_time = 0;
++		return 0;
++	}
++
+ 	/*
+ 	 * Do not waste CPU cycles running this algorithm if
+ 	 * the GPU just started, or if less than FLOOR time
+diff --git a/src/kernel/sched/walt/core_ctl.c b/src/kernel/sched/walt/core_ctl.c
+index 598e7dc..8c2574c 100644
+--- a/src/kernel/sched/walt/core_ctl.c
++++ b/src/kernel/sched/walt/core_ctl.c
+@@ -1219,13 +1219,13 @@ static inline int set_cluster_boost(struct cluster_data *cluster, bool boost,
+ 	int ret = 0;
+ 
+ 	if (boost) {
+-		*boost_state_changed = !cluster->boost;
++		*boost_state_changed |= !cluster->boost;
+ 		++cluster->boost;
+ 	} else {
+ 		if (!cluster->boost)
+ 			return -EINVAL;
+ 		--cluster->boost;
+-		*boost_state_changed = !cluster->boost;
++		*boost_state_changed |= !cluster->boost;
+ 	}
+ 
+ 	return ret;
