@@ -1,10 +1,11 @@
-name: Marble 6.6.165 AMD full rebuild
+name: Marble 74 WALT and GPU kernel build
 # Source overlays are verified using Git blob SHA-1 (header + bytes).
 
 on:
   push:
-    branches: [work/marble73-touch]
+    branches: [work/marble74-scroll]
     paths:
+      - ".github/marble74-src/**"
       - ".github/marble73-src/**"
       - '.github/marble72-src/**'
       - '.github/marble71-src/**'
@@ -174,6 +175,17 @@ jobs:
           python3 "$GITHUB_WORKSPACE/.github/marble73-src/test.py"
           git -C src diff --check
           git -C modules diff --check
+
+      - name: Apply Marble 74 CPU and GPU changes, pair ZRAM bios and test swipe traces
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          patch="$GITHUB_WORKSPACE/.github/marble74-src/feed.patch"
+          git apply --check "$patch"
+          git apply "$patch"
+          python3 "$GITHUB_WORKSPACE/.github/marble74-src/zram.py"
+          python3 "$GITHUB_WORKSPACE/.github/marble74-src/test.py"
+          git -C src diff --check
 
       - name: Upload ThinLTO source checksum diagnostics
         if: always()
