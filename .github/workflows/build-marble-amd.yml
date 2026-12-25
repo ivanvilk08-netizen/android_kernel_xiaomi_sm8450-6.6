@@ -3,8 +3,9 @@ name: Marble 6.6.165 AMD full rebuild
 
 on:
   push:
-    branches: [work/marble70-power]
+    branches: [work/marble71-balanced]
     paths:
+      - '.github/marble71-src/**'
       - '.github/marble70/**'
       - "patches/kernel/walt-input-qos.patch"
       - ".github/scripts/walt-qos.c.in"
@@ -141,6 +142,16 @@ jobs:
           git apply --check "$patch"
           git apply "$patch"
           python3 "$GITHUB_WORKSPACE/.github/marble70/test.py" .
+
+      - name: Apply Marble 71 profiles and exercise ZRAM and UFS boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble/src"
+          patch="$GITHUB_WORKSPACE/.github/marble71-src/balanced.patch"
+          git apply --check "$patch"
+          git apply "$patch"
+          python3 "$GITHUB_WORKSPACE/.github/marble71-src/test.py" .
 
       - name: Upload ThinLTO source checksum diagnostics
         if: always()
