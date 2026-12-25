@@ -53,14 +53,29 @@ test = replace(test, '    for flags,variant in [(2,"nova"),(3,"rootless")]:\n   
         out=d/(version.decode()+variant)''')
 test = replace(test, '        inspect("overwrite-vendor")\n        st.stage(z,cfg,spec,out,out,variant,expected_mode="overwrite-vendor")',
                      '        inspect(mode)\n        st.stage(z,cfg,spec,out,out,variant,expected_mode=mode)')
-# The virtual vendor directory contains no ROM policy files. Isolate geometry
-# from ROM-specific replacements only in the synthetic fs_stage test.
-test = replace(test, "    st.recipes.fs_stage=fs_fixture", """    st.recipes.fs_stage=fs_fixture
+# Supply representative policy inputs to the real vendor rule merger.
+test = replace(test, "    st.recipes.fs_stage=fs_fixture", r"""    st.recipes.fs_stage=fs_fixture
     import compat
-    compat.vendor_updates=lambda base,actions,rules: (actions,{})
-    print("Synthetic vendor for sizing only; ROM compatibility rules require a device image")""")
+    real_updates=compat.vendor_updates
+    def policy_fixture(base,actions,rules):
+        assert rules
+        for path, additions in rules.items():
+            dest=base/path
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            data=["# synthetic vendor policy"]
+            if path.endswith("vendor_file_contexts"):
+                for i,line in enumerate(additions):
+                    data.append("/vendor/bin/example%d "%i + line.split()[-1])
+            dest.write_text("\n".join(data)+"\n")
+        result,updates=real_updates(base,actions,rules)
+        assert updates
+        for path,blob in updates.items():
+            assert blob.startswith(b"# synthetic vendor policy")
+            assert compat.merge_rules(blob,rules[path],path)==blob
+        print("Verified synthetic vendor rule merge",sorted(updates))
+        return result,updates
+    compat.vendor_updates=policy_fixture""")
 Path("test_os3.py").write_text(test)
-print(Path("trial/stage/compat.py").read_text()[0:5100])
 # Compare both vendor profiles on the same real module bytes and verify readback.
 fixture = Path("../marble68/erofs_test.py").read_text()
 fixture = replace(fixture, '"vendor_dlkm",image) as bundle:', '"vendor",image) as bundle:')
