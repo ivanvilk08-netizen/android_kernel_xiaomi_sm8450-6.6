@@ -28,7 +28,14 @@ jobs:
                       if b'mdss-dsi' in buf:open(n.replace('/','_')+str(i)+'.dtb','wb').write(buf)
           PY
           command -v dtc || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
-          for f in *.dtb; do
-            echo "$f"
-            dtc -q -q -q -I dtb -O dts "$f" | grep -Ei 'panel-name|bl-max-level|brightness-max-level|hbm-reg53|hbm-on-command =|hbm-off-command =|hbm-on-command-update|bl-inverted|bl-min-level' | cut -c1-165 | sort -u | head -55 || true
+          for f in hardware*.dtb; do
+            dtc -q -q -q -I dtb -O dts "$f" > panel.dts
+            python3 - <<'PY'
+          import re
+          s=open("panel.dts").read()
+          for m in re.finditer(r'qcom,mdss-dsi-panel-name = "xiaomi 36 .*?";',s):
+              a=s.rfind('{',0,m.start())
+              b=s.index('\n'+s[s.rfind('\n',0,a)+1:a].split(s[s.rfind('\n',0,a)+1:a].strip())[0]+'};',m.end())
+              print('\n'.join(l.strip()[:135] for l in s[a:b].splitlines() if re.search('panel-name|bl-max-level|brightness-max-level|bl-inverted|bl-min-level|hbm-|dbv|threshold',l))[:2000])
+          PY
           done
