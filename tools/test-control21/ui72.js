@@ -1,3 +1,4 @@
+global.localStorage={getItem(){return 'ru'}};
 const {execFileSync}=require('child_process'),assert=require('assert');
 global.setInterval=()=>{};let all=[];
 function make(){let n={append(){},replaceChildren(){},setAttribute(k,v){this[k]=v},removeAttribute(k){delete this[k]}};all.push(n);return n}
