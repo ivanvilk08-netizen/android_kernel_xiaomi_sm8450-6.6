@@ -9,9 +9,9 @@ op=${1:-status}
 arg=${2:-}
 pkg=${3:-}
 transient=0
-case "$op" in audit|sample|manual|sun|on|off|info|rule|tick|status|restore|next|0|1|2|3|start|stop|clear) ;; *) fail "Неизвестный режим";; esac
+case "$op" in ram|ramapply|ramreset|audit|sample|manual|sun|on|off|info|rule|tick|status|restore|next|0|1|2|3|start|stop|clear) ;; *) fail "Неизвестный режим";; esac
 case "$op" in
- sample|info|audit) ;;
+ ram|sample|info|audit) ;;
  *) mkdir .profile-lock 2>/dev/null || fail "Повторите через несколько секунд"
 trap 'rm -f choice.new; rmdir .profile-lock' EXIT;;
 esac
@@ -30,6 +30,30 @@ status(){
  [ ! -f summary ] || cat summary
 }
 case "$op" in
+ram|ramapply|ramreset)
+ vm=/proc/sys/vm/swappiness
+ boot=$(cat /proc/sys/kernel/random/boot_id) || fail "RAM unavailable"
+ current=$(cat "$vm") || fail "RAM unavailable"
+ valid(){ case "$1" in ''|*[!0-9]*) return 1;; esac; [ "$1" -le 200 ]; }
+ valid "$current" || fail "RAM unavailable"
+ tier=$(awk '/^MemTotal:/{g=$2/1048576;print (g>=6.5 && g<=8.1)?8:((g>=10 && g<=12.1)?12:0);exit}' /proc/meminfo)
+ target=0
+ case "$tier" in 8) target=100;;12) target=80;;*) tier=0;;esac
+ swap=$(awk 'NR>1 && $3>0 {if($1~/\/zram[0-9]+$/) z++;else d++} END{print z?(d?"mixed":"zram"):"none"}' /proc/swaps)
+ savedvm=-
+ if [ -f ram.state ] && read -r stamp old applied < ram.state && [ "$boot" = "$stamp" ] && [ "$current" = "$applied" ] && valid "$old"; then savedvm=$old; fi
+ case "$op" in
+ ram) echo "$tier $current $target $swap $savedvm";exit 0;;
+ ramapply)
+  [ "$target" != 0 ] && [ "$swap" = zram ] || fail "RAM unavailable"
+  [ "$current" != "$target" ] || exit 0
+  echo "$boot $current $target" > ram.tmp && mv ram.tmp ram.state || fail "RAM unavailable";;
+ ramreset) [ "$savedvm" != - ] || fail "RAM changed";target=$savedvm;;
+ esac
+ [ "$(cat "$vm")" = "$current" ] || fail "RAM changed"
+ echo "$target" > "$vm" && [ "$(cat "$vm")" = "$target" ] || fail "RAM write failed"
+ if [ "$op" = ramreset ]; then rm -f ram.state; fi
+ exit 0;;
 audit)
  echo "Диагностика · только чтение"
  echo "WALT и GPU · $a = $x · $b = $y"
