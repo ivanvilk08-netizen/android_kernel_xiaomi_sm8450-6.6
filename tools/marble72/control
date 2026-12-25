@@ -1,0 +1,113 @@
+#!/system/bin/sh
+set -u
+umask 077
+cd /data/adb/modules/marble71_profiles || exit 1
+fail(){ echo "$1" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || fail "Требуется root"
+[ ! -e disable ] && [ ! -e remove ] || fail "Модуль отключён"
+op=${1:-status}
+arg=${2:-}
+pkg=${3:-}
+transient=0
+case "$op" in audit|sample|manual|sun|on|off|info|rule|tick|status|restore|next|0|1|2|3|start|stop|clear) ;; *) fail "Неизвестный режим";; esac
+mkdir .profile-lock 2>/dev/null || fail "Повторите через несколько секунд"
+trap 'rm -f choice.new; rmdir .profile-lock' EXIT
+set -- /sys/module/*/parameters/marble_profile
+[ "$#" -eq 2 ] || fail "Нужны оба драйвера Marble 72"
+a=$1; b=$2
+x=$(cat "$a") && y=$(cat "$b") || fail "Параметры недоступны"
+case "$x:$y" in [0123]:[0123]) ;; *) fail "Неподдерживаемое ядро";; esac
+saved=none
+if [ -f choice ]; then saved=$(cat choice); fi
+case "$saved" in 0|1|2|3|none) ;; *) saved=none;; esac
+status(){
+ running=0
+ [ ! -f .marble71-start ] || running=1
+ echo "$x $y $saved $running"
+ [ ! -f summary ] || cat summary
+}
+case "$op" in
+audit)
+ echo "Диагностика · только чтение"
+ for i in 0 4 7; do
+  p=/sys/devices/system/cpu/cpufreq/policy$i
+  [ -r "$p/scaling_cur_freq" ] && echo "CPU$i · $(cat "$p/scaling_governor") · $(cat "$p/scaling_cur_freq") кГц"
+ done
+ for f in /sys/class/kgsl/kgsl-3d0/devfreq/governor /sys/class/kgsl/kgsl-3d0/devfreq/cur_freq /sys/block/zram0/comp_algorithm /sys/kernel/mm/lru_gen/enabled /sys/block/sda/queue/scheduler /sys/bus/platform/drivers/ufshcd-qcom/*ufs*/auto_hibern8 /sys/class/backlight/*/actual_brightness; do
+  [ -r "$f" ] && echo "${f##*/} · $(cat "$f" 2>/dev/null)"
+ done
+ awk '$3>0 {printf "ZRAM · %.0f МиБ → %.0f МиБ\n",$1/1048576,$3/1048576}' /sys/block/zram0/mm_stat 2>/dev/null
+ awk '/^MemAvailable:/{printf "Доступно · %.0f МиБ\n",$2/1024}' /proc/meminfo
+ if [ -f last-report ];then
+  echo "Последний замер"
+  grep -E '^delta (vm|psi)\.|^log\.' last-report | tail -20
+ fi
+ exit 0;;
+tick)
+ [ -f auto ] || exit 0
+ case "$arg" in 0|1|2|3) op=$arg;; *) exit 1;; esac
+ [ "$x:$y" != "$op:$op" ] || exit 0
+ transient=1;;
+on)
+ touch auto || fail "Не удалось включить"
+ nohup /system/bin/sh ./worker </dev/null >/dev/null 2>&1 &
+ echo OK;exit 0;;
+off) op=1;;
+rule)
+ case "$pkg" in ''|*[!a-zA-Z0-9._]*|.*|*..*|*.) fail "Некорректный пакет";; *.*) :;; *) fail "Нужно имя пакета";; esac
+ [ "${#pkg}" -le 180 ] || fail "Слишком длинное имя"
+ touch rules || exit 1
+ awk -v p="$pkg" '$1!=p' rules > rules.new || exit 1
+ case "$arg" in 0|1|2|3) echo "$pkg $arg" >> rules.new || exit 1;; del) :;; *) exit 1;; esac
+ mv rules.new rules || exit 1
+ echo OK;exit 0;;
+info)
+ mode=manual
+ if [ -f auto ];then mode=pending;[ ! -d .worker ] || mode=auto;fi
+ light=$(settings --user current get system screen_brightness_mode 2>/dev/null)
+ echo "$mode ${light:-unknown}"
+ [ ! -f rules ] || cat rules
+ exit 0;;
+sun|manual)
+ n=1;[ "$op" != manual ] || n=0
+ settings --user current put system screen_brightness_mode "$n" || fail "HyperOS отклонила настройку"
+ [ "$(settings --user current get system screen_brightness_mode)" = "$n" ] || fail "Изменение не подтверждено"
+ echo OK; exit 0;;
+sample)
+ b=/sys/class/power_supply/battery
+ readval(){ cat "$1" 2>/dev/null || echo NA; }
+ echo "$(readval "$b/temp") $(readval "$b/capacity") $(readval "$b/current_now") $(readval /sys/class/backlight/panel0-backlight/brightness) $(readval /sys/class/backlight/panel0-backlight/max_brightness)"
+ exit 0;;
+ status) status; exit 0;;
+ restore) [ "$saved" != none ] || exit 0; op=$saved;;
+ next) op=$(( (x+1)%4 ));;
+ clear) rm -f .marble71-start summary last-report; status; exit 0;;
+ start|stop)
+  HOME=$PWD; export HOME
+  result=$(/system/bin/sh ./measure "$op" 2>&1) || fail "Замер недействителен. Сбросьте его и начните заново."
+  if [ "$op" = stop ]; then
+   report=$(printf '%s\n' "$result" | tail -n 1)
+   case "$report" in "$PWD"/Marble71-??????) ;; *) fail "Отчёт недоступен";; esac
+   mv "$report" last-report || fail "Ошибка записи"
+   awk '/^seconds /{print "Интервал, с • "$2} /^suspended /{print "Сон, с • "$2" "$4} /^estimated mAh/{print "Расход, мА·ч/ч • "$NF} /^delta suspend.ok /{print "Засыпаний • "$3} /^delta suspend.fail /{print "Ошибок сна • "$3} /^delta wake\./{print $2" +"$3}' last-report > summary
+  else rm -f summary; fi
+  status; exit 0;;
+esac
+[ -w "$a" ] && [ -w "$b" ] || fail "Запись запрещена"
+rollback(){
+ ok=1
+ echo "$x" > "$a" || ok=0
+ echo "$y" > "$b" || ok=0
+ [ "$ok" = 1 ] && [ "$(cat "$a"):$(cat "$b")" = "$x:$y" ] || fail "Откат неполный. Перезагрузите телефон."
+ fail "Не удалось применить профиль. Прежние значения восстановлены."
+}
+echo "$op" > choice.new || fail "Не удалось сохранить профиль"
+trap 'rollback' HUP INT TERM
+echo "$op" > "$a" && echo "$op" > "$b" && [ "$(cat "$a"):$(cat "$b")" = "$op:$op" ] || rollback
+if [ "$transient" = 0 ]; then
+ mv -f choice.new choice || rollback
+ rm -f auto
+fi
+trap - HUP INT TERM
+case "$op" in 0) name=Battery;; 1) name=Balanced;; 2) name=Performance;; 3) name=Gaming;; esac
+echo "Применён $name • сохранён для следующей загрузки"

@@ -1,0 +1,25 @@
+#!/system/bin/sh
+cd /data/adb/modules/marble71_profiles || exit 1
+umask 077
+mkdir .worker 2>/dev/null || exit 0
+trap 'rmdir .worker' EXIT
+while [ -f auto ] && [ ! -e disable ] && [ ! -e remove ]; do
+ power=$(timeout 3 dumpsys power 2>/dev/null | awk -F= '/mWakefulness=/{print $2;exit}')
+ delay=12
+ case "$power" in
+  Asleep*|Dozing*) target=0;;
+  Awake*)
+   target=1; delay=6
+   if [ -s rules ]; then
+    pkg=$(timeout 3 dumpsys window windows 2>/dev/null | awk '/mCurrentFocus=Window/{for(i=1;i<=NF;i++)if(index($i,"/")){split($i,p,"/");print p[1];exit}}')
+    case "$pkg" in
+     ''|*[!a-zA-Z0-9._]*) :;;
+     *) n=$(awk -v p="$pkg" '$1==p{print $2;exit}' rules)
+        case "$n" in 0|1|2|3) target=$n;; esac;;
+    esac
+   fi;;
+  *) sleep 12; continue;;
+ esac
+ /system/bin/sh ./control tick "$target" >/dev/null 2>&1
+ sleep "$delay"
+done
