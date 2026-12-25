@@ -3,6 +3,12 @@ cd /data/adb/modules/marble71_profiles || exit 1
 umask 077
 mkdir .worker 2>/dev/null || exit 0
 trap 'rmdir .worker' EXIT
+trap 'exit 0' HUP INT TERM
+matches(){
+ set -- /sys/module/*/parameters/marble_profile
+ [ "$#" -eq 2 ] && read -r first < "$1" && read -r second < "$2" &&
+  [ "$first:$second" = "$target:$target" ]
+}
 while [ -f auto ] && [ ! -e disable ] && [ ! -e remove ]; do
  power=$(timeout 3 dumpsys power 2>/dev/null | awk -F= '/mWakefulness=/{print $2;exit}')
  delay=12
@@ -20,6 +26,6 @@ while [ -f auto ] && [ ! -e disable ] && [ ! -e remove ]; do
    fi;;
   *) sleep 12; continue;;
  esac
- /system/bin/sh ./control tick "$target" >/dev/null 2>&1
+ matches || /system/bin/sh ./control tick "$target" >/dev/null 2>&1
  sleep "$delay"
 done
