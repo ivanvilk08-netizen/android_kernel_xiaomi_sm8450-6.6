@@ -53,6 +53,28 @@ with tempfile.TemporaryDirectory() as td:
   assert call("status").split()[0]==mode
  call('off')
  print('App match, screen transitions and system auto brightness mock passed')
+ ctrl.write_text(ctrl.read_text().replace('/proc/sys/vm/swappiness','./vm').replace('/proc/sys/kernel/random/boot_id','./boot').replace('/proc/swaps','./swaps').replace('/proc/meminfo','./raminfo'))
+ (root/'boot').write_text('boot1\n')
+ vm=root/'vm'
+ vm.write_text('60\n')
+ z='Filename Type Size Used Priority\n/dev/block/zram0 partition 2000000 1 1\n'
+ (root/'swaps').write_text(z)
+ for total,tier,target in [(11200000,12,80),(7590000,8,100)]:
+  (root/'raminfo').write_text(f'MemTotal: {total} kB\n')
+  assert call('ram')==f'{tier} 60 {target} zram -',call('ram')
+  call('ramapply');call('ramapply')
+  assert vm.read_text().strip()==str(target)
+  call('ramreset')
+  assert vm.read_text()=='60\n'
+ (root/'swaps').write_text(z+'/data/swap file 100000 0 0\n')
+ call('ramapply',False)
+ assert vm.read_text()=='60\n'
+ (root/'swaps').write_text(z)
+ call('ramapply')
+ (root/'boot').write_text('boot2\n')
+ call('ramreset',False)
+ vm.write_text('60\n')
+ print('RAM tiers, mixed swap, reboot and rollback passed')
  subprocess.run(['node' ,'ui72.js',str(ctrl)],check=True)
  call("1")
  extra("rule","3","org.demo.game")
