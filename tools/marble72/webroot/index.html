@@ -6,21 +6,25 @@
 *{box-sizing:border-box}body{margin:0;background:#101515;color:#eef5ef;font:15px/1.45 system-ui,sans-serif}main{margin:auto;max-width:560px;padding:24px 18px 40px}header,button,.bar{display:flex;align-items:center;justify-content:space-between;gap:8px}header{font-size:12px;letter-spacing:2px;color:#a3cbba}header b{border:1px solid #405750;border-radius:20px;padding:5px 10px}h1{font-size:29px;letter-spacing:-1px;margin:24px 0 4px}h2{font-size:19px;margin:0}p,small{color:#b9c7c2}p{margin:6px 0 14px;font-size:14px}button{border:1px solid #364442;color:inherit;font:inherit;background:#1b2424;border-radius:16px;width:100%;text-align:left;padding:14px 16px;margin:8px 0}button:disabled{opacity:.6}button[aria-pressed=true]{background:#203e35;border-color:#80e1b5}button[aria-pressed=true] i{background:#82e5bc;border:4px solid #203e35;outline:1px solid #82e5bc}i{display:block;width:18px;height:18px;border-radius:50%;border:1px solid #647973}strong,small{display:block}strong{font-size:17px}small{font-size:13px;margin-top:3px}section{margin-top:26px;padding-top:20px;border-top:1px solid #34413e}.bar button{width:auto;flex:1;justify-content:center;padding:12px 7px;border-radius:12px}.bar button:first-child{background:#93edc0;color:#0f2a22;font-weight:600}#note{color:#98edc7;white-space:pre-line;overflow-wrap:anywhere}#result,#metrics{white-space:pre-wrap;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}details{color:#b6c8c0;font-size:13px;margin-top:18px}
 input,select{width:100%;margin-top:10px;padding:12px;background:#1b2424;border:1px solid #425451;color:#eef5ef;border-radius:12px;font-size:15px}#list button{overflow-wrap:anywhere;font-size:13px}canvas{width:100%;background:#17201f;border-radius:12px}#msg{color:#ffb060}</style>
 <main><header>MARBLE / 72 <b>WALT + ADRENO</b></header>
-<h1>Профиль ядра</h1>
-<p id="note" role="status">Чтение настроек…</p>
+<select id="lang" aria-label="Язык / Language / 语言"><option value="auto" data-t>Системный язык</option><option value="ru">Русский</option><option value="en">English</option><option value="zh">简体中文</option></select>
+<h1 data-t>Профиль ядра</h1>
+<p id="note" role="status" data-t>Чтение настроек…</p>
 <div id="modes"></div>
-<details><summary>Что меняют профили</summary><p>Первое число — минимальный интервал между ускорениями при касании. Второе — время простоя до снижения частоты GPU на одну ступень. Значения в миллисекундах. Эффект зависит от настроек WALT и регулятора Adreno TZ.</p></details>
-<section><h2>Автопрофили</h2><p>Экран выключен — Battery. После пробуждения — Balanced или профиль приложения. Выбор вручную выключает автоматику.</p>
-<div class="bar"><button id="auto">Включить</button></div>
-<small>Только при включении модуль проверяет экран и активное приложение каждые 6–12 секунд. Данные остаются на устройстве.</small>
+<section><h2 data-t>Оперативная память</h2><p id="ramtext"></p>
+<small data-t>Тестовая настройка swappiness до перезагрузки. Только для ZRAM без других разделов подкачки. Размер ZRAM не меняется.</small>
+<div class="bar"><button id="ramapply" disabled data-t>Применить</button><button id="ramreset" disabled data-t>Вернуть</button></div><p id="ramerr" role="status"></p></section>
+<details><summary data-t>Что меняют профили</summary><p data-t>Первое число — минимальный интервал между ускорениями при касании. Второе — время простоя до снижения частоты GPU на одну ступень. Значения в миллисекундах. Эффект зависит от настроек WALT и регулятора Adreno TZ.</p></details>
+<section><h2 data-t>Автопрофили</h2><p data-t>Экран выключен — Battery. После пробуждения — Balanced или профиль приложения. Выбор вручную выключает автоматику.</p>
+<div class="bar"><button id="auto" data-t>Включить</button></div>
+<small data-t>Только при включении модуль проверяет экран и активное приложение каждые 6–12 секунд. Данные остаются на устройстве.</small>
 <input id="pkg" maxlength="180" placeholder="Имя пакета, например com.example.game" autocomplete="off" autocapitalize="off" spellcheck="false">
 <select id="rule"><option value="3">Gaming</option><option value="2">Performance</option><option value="1">Balanced</option><option value="0">Battery</option></select>
-<button id="save">Сохранить правило ＋</button><div id="list"></div><small id="msg"></small></section>
-<section><h2>Яркость экрана</h2><p id="light"></p>
-<div class="bar"><button id="sun">Автояркость</button><button id="manual">Вручную</button></div>
-<small>Меняет системную настройку HyperOS. До 1000 нит — паспортный пик. Условия HBM определяет прошивка. Уровень подсветки не измеряет ниты.</small></section>
-<section><h2>Батарея</h2><p id="values"></p><canvas id="chart" width="600" height="164"></canvas><small>Температура батареи (зелёный) и ток по модулю (оранжевый), независимые шкалы. Замер каждые 10 с только при открытой панели. Ток включает зарядку.</small></section>
-<section><h2>Замер сна</h2><p>Отключите зарядку, начните замер и погасите экран. Вернитесь сюда после пробуждения. Во время замера можно закрыть менеджер.</p>
-<div class="bar"><button id="sample" disabled>Начать</button><button id="clear" disabled>Сбросить</button></div>
-<div id="result"></div><small>Показаны доступные счётчики. Время сна учитывает все режимы системной приостановки.</small></section>
-<section><button id="audit">Проверить CPU, GPU и память</button><div id="metrics"></div></section></main><script src="app.js"></script></html>
+<button id="save" data-t>Сохранить правило ＋</button><div id="list"></div><small id="msg"></small></section>
+<section><h2 data-t>Яркость экрана</h2><p id="light"></p>
+<div class="bar"><button id="sun" data-t>Автояркость</button><button id="manual" data-t>Вручную</button></div>
+<small data-t>Меняет системную настройку HyperOS. До 1000 нит — паспортный пик. Условия HBM определяет прошивка. Уровень подсветки не измеряет ниты.</small></section>
+<section><h2 data-t>Батарея</h2><p id="values"></p><canvas id="chart" width="600" height="164"></canvas><small data-t>Температура батареи (зелёный) и ток по модулю (оранжевый), независимые шкалы. Замер каждые 10 с только при открытой панели. Ток включает зарядку.</small></section>
+<section><h2 data-t>Замер сна</h2><p data-t>Отключите зарядку, начните замер и погасите экран. Вернитесь сюда после пробуждения. Во время замера можно закрыть менеджер.</p>
+<div class="bar"><button id="sample" disabled data-t>Начать</button><button id="clear" disabled data-t>Сбросить</button></div>
+<div id="result"></div><small data-t>Показаны доступные счётчики. Время сна учитывает все режимы системной приостановки.</small></section>
+<section><button id="audit" data-t>Проверить CPU, GPU и память</button><div id="metrics"></div></section></main><script src="app.js"></script></html>
