@@ -2,7 +2,7 @@ name: Marble 74 single DTBO package and validation
 on:
   push:
     branches: [work/marble74-scroll]
-    paths: ['.github/marble69/**', '.github/workflows/marble74-package.yml']
+    paths: ['.github/scripts/prepare_marble74.py', '.github/workflows/marble74-package.yml']
 permissions:
   contents: read
   actions: read
