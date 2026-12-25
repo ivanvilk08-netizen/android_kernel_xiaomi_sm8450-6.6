@@ -7,8 +7,8 @@ permissions:
   contents: read
   actions: read
 env:
-  BUILD_ID: '51582236980'
-  BUILD_SHA: '417f5814bdd0881dd9a6e43caaccdb59114991ea'
+  BUILD_ID: '51738494948'
+  BUILD_SHA: 'bd3dbc1242bbaf60993b69d333a25cfd4ba2c5e9'
   PACKAGE_ZIP: Marble-6.6.165-69-Universal-Ports-Skyward.zip
 jobs:
   package:
@@ -24,6 +24,7 @@ jobs:
           sparse-checkout: |
             .github/marble68
             .github/marble69
+            .github/scripts
             .github/entry68
             .github/recovery68r2
           persist-credentials: false
@@ -50,7 +51,7 @@ jobs:
           test "$(uname -m)" = aarch64
           curl -fsSL --retry 4 "https://github.com/$GITHUB_REPOSITORY/releases/download/marble-6.6.165-universal-ports-skyward-r5.4.5.3-kernel-deferred-unmap/Marble-6.6.165-Marble-Universal-Ports-Skyward.zip" -o source.zip
           echo '3ef47d3270cd1545799ebf16fb2590fd43f704c5da9cc616276418a250cf8f8c  source.zip' | sha256sum -c -
-          python3 ../marble69/prepare.py inputs
+          python3 ../scripts/prepare_marble69.py inputs
           python3 inputs.py
           if ! command -v lz4; then sudo apt-get update -qq && sudo apt-get install -y liblz4-tool; fi
       - name: Check both payloads, dependencies, DTBO and Skyward
@@ -70,7 +71,7 @@ jobs:
           set -euo pipefail
           mv build68.zip ../entry68/input.zip
           cd ../entry68
-          python3 ../marble69/prepare.py launcher
+          python3 ../scripts/prepare_marble69.py launcher
           python3 rebuild.py --prepare
           ld -r -b binary busybox -o busybox.o
           objcopy --rename-section .data=.rodata,alloc,load,readonly,data,contents busybox.o
@@ -79,10 +80,10 @@ jobs:
           python3 rebuild.py
           mv Marble68r1.zip ../recovery68r2/
           cd ../recovery68r2
-          python3 ../marble69/prepare.py stage
+          python3 ../scripts/prepare_marble69.py stage
           python3 build.py
           cp ../marble69/os3.py .
-          python3 ../marble69/prepare.py vendor
+          python3 ../scripts/prepare_marble69.py vendor
           python3 os3.py
           mv Marble68-OS3-3xx-test.zip "$PACKAGE_ZIP"
           sed -i "s/Marble68-OS3-3xx-test.zip/$PACKAGE_ZIP/g" test_os3.py
@@ -115,3 +116,43 @@ jobs:
             .github/recovery68r2/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
+  release:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_REPO: ${{ github.repository }}
+      TAG: marble-6.6.165-69-walt-skyward
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: marble69-verified
+      - name: Publish new prerelease after verifying uploaded bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$BUILD_ID" != 51582236980
+          sha256sum -c SHA256SUMS
+          hash=$(sha256sum "$PACKAGE_ZIP" | cut -d' ' -f1)
+          cat > notes.md <<EOF
+          POCO F5 / Redmi Note 12 Turbo (marble) • HyperOS ports • ARM64 4K.
+          Recovery ZIP with Rootless and Nova, Skyward and the previous universal touch DTBO.
+          WALT input boost releases its frequency requests after touch. The Wi-Fi patch removes the raw WoW packet dump. Thermal protection and frequency ceilings are unchanged.
+          Uses the coherent AMD module set with a verified pavelc4-labs WMA input. The installer preserves existing supported disabled AVB settings and uses 64 KiB LZ4HC clusters for vendor and vendor_dlkm.
+
+          Experimental build. Static KMI, module signing, package integrity, synthetic staging, rollback and EROFS readback checked in CI. Boot, touch, suspend, battery life and available space on individual ROMs remain unverified. Keep an independent backup and a recovery path. Do not proceed if preflight fails.
+
+          [Kernel build](https://github.com/$GH_REPO/actions/runs/$BUILD_ID) · [Package checks](https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID)
+
+          SHA-256 \`$hash\`
+          EOF
+          gh release create "$TAG" --draft --prerelease --target "$GITHUB_SHA" --title "Marble 69 • 6.6.165 • WALT • Skyward • Rootless + Nova" --notes-file notes.md "$PACKAGE_ZIP" SHA256SUMS
+          gh release download "$TAG" --dir verify --pattern "$PACKAGE_ZIP" --pattern SHA256SUMS
+          cmp "$PACKAGE_ZIP" "verify/$PACKAGE_ZIP"
+          cmp SHA256SUMS verify/SHA256SUMS
+          gh release edit "$TAG" --draft=false --prerelease
+          gh release view "$TAG" --json url,isDraft,assets --jq '{url,isDraft,assets:[.assets[]|{name,size,digest}]}'
