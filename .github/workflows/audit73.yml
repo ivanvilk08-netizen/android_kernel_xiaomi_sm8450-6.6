@@ -1,4 +1,4 @@
-name: Marble 73 compare overlay hardware
+name: Inspect Marble 71 partition handling
 on:
   push:
     branches: [work/marble73-touch]
@@ -9,34 +9,13 @@ jobs:
   compare:
     runs-on: ubuntu-latest
     steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
+      - run: |
           set -eu
-          gh release view marble-6.6.165-hypert-os406-skyward-fullfix-51318433729-1 -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[]|[.name,.digest]'
-          command -v dtc || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
-          for item in marble-6.6.165-72-walt-skyward/Marble-6.6.165-72-Universal-Ports-Skyward.zip; do
-            curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/$item" -o base.zip
-            sha256sum base.zip
-            python3 - base.zip <<'PY'
-          import zipfile,struct,hashlib,subprocess,re,io,json,sys
-          with zipfile.ZipFile("base.zip") as z:
-           for n in z.namelist():
-            if n.endswith('profile.json'):
-             p=json.loads(z.read(n))
-             print(n,{k:v for k,v in p.items() if 'dtbo' in k or k=='trees'})
-            if n.endswith('compat.py') or n.endswith('/stage.py'):
-             s=z.read(n).decode()
-             for f in ('dtbo_fingerprint','validate_profile_source','prepare_dtbo_payload'):
-              a=s.find('def '+f+'(')
-              if a>=0:print(s[a:s.index('\ndef ',a+4)])
-            if n.endswith('/dtbo') or n.endswith('ports-dtbo'):
-             b=z.read(n)
-             head=struct.unpack_from('>8I',b)
-             row=struct.unpack_from('>8I',b,head[5])
-             print(n,head,row,b[-32:].hex())
-             if head[4]!=1:continue
-             s=subprocess.check_output(['dtc','-qqq','-I','dtb','-O','dts'],input=b[row[1]:row[1]+row[0]]).decode()
-             print([l.strip() for l in s.splitlines() if 'panel = <' in l or 'm16t-touch@0' in l or 'miboard-id' in l][:20])
-          PY
+          curl -fsSL --retry 4 "https://github.com/$GITHUB_REPOSITORY/releases/download/marble-6.6.165-71-walt-skyward/Marble-6.6.165-71-Universal-Ports-Skyward.zip" -o base.zip
+          echo '31f19dda3d86adf10106ca3e1321ae0b11f898457138055921b276f2b069c16e  base.zip' | sha256sum -c -
+          for n in install.sh stage/stage.py; do
+            echo "SOURCE $n"
+            unzip -p base.zip "$n" | cat -n
+            echo "END $n"
           done
+          unzip -Z1 base.zip |grep -E 'lp|restore|super'
