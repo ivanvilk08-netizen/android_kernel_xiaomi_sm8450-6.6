@@ -15,27 +15,52 @@ jobs:
           set -eu
           gh release view marble-6.6.165-hypert-os406-skyward-fullfix-51318433729-1 -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[]|[.name,.digest]'
           command -v dtc || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
-          for item in marble-6.6.165-72-walt-skyward/Marble-6.6.165-72-Universal-Ports-Skyward.zip marble-6.6.165-hypert-os406-skyward-fullfix-51318433729-1/Marble-6.6.165-HyperT-OS4.0.6-Skyward-fixed.zip; do
+          for item in marble-6.6.165-72-walt-skyward/Marble-6.6.165-72-Universal-Ports-Skyward.zip marble-6.6.165-hypert-os406-skyward-fullfix-51318433729-1/Marble-6.6.165-HyperT-OS4.0.6-Skyward-fixed.zip marble-6.6.165-hypert-os406-skyward-fullfix-51318433729-1/Marble-6.6.165-HyperT-OS4.0.6-Skyward-fullfix.zip; do
             curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/$item" -o base.zip
             sha256sum base.zip
-            python3 - <<'PY'
-          import zipfile,struct,hashlib,subprocess,re
-          with zipfile.ZipFile("base.zip") as z:
-              for n in z.namelist():
-                  if n.endswith(("stage.py","recipes.py")):
-                      for line in z.read(n).decode().splitlines():
-                          if "dtbo" in line.lower():print("RECIPE",line[:200])
-                  if 'dtbo' not in n.lower() or n.endswith('/'):continue
-                  b=z.read(n)
-                  print(n,len(b),hashlib.sha256(b).hexdigest())
-                  if not b.startswith(bytes.fromhex('d7b7ab1e')):print(b[:16]);continue
-                  magic,total,h,e,num,off=struct.unpack_from(">6I",b)
-                  for i in range(num):
-                      size,pos,*ids=struct.unpack_from(">8I",b,off+e*i)
-                      buf=b[pos:pos+size]
-                      s=subprocess.check_output(['dtc','-qqq','-I','dtb','-O','dts'],input=buf).decode()
-                      print('ENTRY',i,ids,hashlib.sha256(buf).hexdigest()[:16],s[:360])
-                      for l in s.splitlines():
-                          if re.search('goodix|focaltech|novatek|synaptics|xiaomi,touch|touchscreen|mdss-dsi-panel-name = "xiaomi|qcom,board-id|qcom,msm-id|xiaomi,board|xiaomi,hw|himax|fts_ts|marble',l,re.I):print(l.strip()[:200])
+            python3 - base.zip <<'PY'
+          import zipfile,struct,hashlib,subprocess,re,io,json,sys
+          from pathlib import Path
+          run=subprocess.check_output
+          def gettrees(b):
+           off=0
+           while off<len(b):
+            off=b.find(b'\xd0\x0d\xfe\xed',off)
+            if off<0:break
+            size=struct.unpack_from('>I',b,off+4)[0]
+            assert size>=40 and off+size<=len(b)
+            yield b[off:off+size]
+            off+=size
+          def audit(base,overlay,name):
+           for i,tree in enumerate(gettrees(base)):
+            print('PAIR',name,i,len(tree),hashlib.sha256(tree).hexdigest()[:16],flush=True)
+            Path('tree.dtb').write_bytes(tree)
+            Path('touch.dtbo').write_bytes(overlay)
+            r=subprocess.run(['fdtoverlay','-i','tree.dtb','-o','merged.dtb','touch.dtbo'])
+            if r.returncode:continue
+            s=run(['dtc','-qqq','-I','dtb','-O','dts','merged.dtb']).decode()
+            print(s[:420])
+            for m in re.finditer(r'compatible = "goodix,gt9916S";',s):
+             x=s.rfind('{',0,m.start())
+             print(s[x-24:s.index('};',x)+2][:2200])
+            for l in s.splitlines():
+             if 'qcom,mdss-dsi-panel-name = "xiaomi 36' in l or 'qcom,dsi-pref-prim-pan' in l or 'touch-active =' in l:print(l[:180])
+          with zipfile.ZipFile(sys.argv[1]) as z:
+           for n in z.namelist():
+            if n.startswith('hardware/') or n.endswith(('/dtbo','/dtb')):
+             data=z.read(n);print(n,len(data),hashlib.sha256(data).hexdigest())
+            if n.endswith('stage.py'):
+             s=z.read(n).decode()
+             print(s[s.find('    exact = not prefix'):][:850])
+             print(s[s.find('def prepare_dtbo_payload'):][:1250])
+           if 'hardware/universal-ports-dtbo' in z.namelist():
+            for prefix in ['profiles/hypert-os406-marble/','profiles/os2-215-marble/','']:
+             if prefix:base=z.read(prefix+'dtb')
+             else:
+              with zipfile.ZipFile(io.BytesIO(z.read('payload/nova/components.zip'))) as c:
+               base=c.read(json.loads(c.read('recipe.json'))['vendor_boot']['dtb'])
+             raw=z.read(prefix+'dtbo' if prefix else 'hardware/universal-ports-dtbo')
+             overlay=list(gettrees(raw))[0]
+             audit(base,overlay,prefix or 'generic')
           PY
           done
