@@ -1,0 +1,84 @@
+name: Marble OS3 3xx vendor fit
+on:
+  push:
+    branches: [work/marble-os3-3xx-fit]
+    paths: ['.github/recovery68r2/**', '.github/workflows/marble-os3-fit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+        working-directory: .github/recovery68r2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: |
+            .github/recovery68r2
+            .github/entry68
+            .github/marble68
+          persist-credentials: false
+      - name: Fetch pinned r1 input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          fetch_artifact() {
+            curl -fsSL --retry 2 -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$1/zip" -o "$2"
+          }
+          if ! fetch_artifact 17773396666 Marble68r1.zip; then
+            fetch_artifact 17770832534 delivery.zip
+            echo 'd0cae0ffea304aea2204bddf4b0ffbd66955435c14a8fc03ce40e4a353d55040  delivery.zip' | sha256sum -c -
+            unzip -p delivery.zip 'Marble-6.6.165-OS4-Universal-Ports-Skyward-68-test.zip' > input.zip
+            fetch_artifact 17772777283 entry.zip
+            echo '356c0bbb1879e6ae3fe11966353345aaa438b8c7cf5fa2e00de89752fb157fd2  entry.zip' | sha256sum -c -
+            unzip -p entry.zip updater > updater
+            python3 ../entry68/rebuild.py
+          fi
+      - name: Patch stage.py and compare every other member
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          python3 build.py
+          echo '7b43394f56115a06b4871b46bf1debcccb1b07f6eb658dda5dd901be62d4b8d7  Marble68r2.zip' | sha256sum -c -
+          unzip -tq Marble68r2.zip
+          python3 os3.py
+      - name: Test Recovery launcher, logs and rollback with synthetic devices
+        run: |
+          set -euo pipefail
+          unzip -p Marble68-OS3-3xx-test.zip META-INF/com/google/android/update-binary > updater
+          unzip -p Marble68-OS3-3xx-test.zip tools/busybox > busybox
+          chmod +x updater
+          sed 's/Marble68r1.zip/Marble68-OS3-3xx-test.zip/g' ../entry68/smoke.py > smoke.py
+          sudo python3 -u smoke.py
+          python3 rollback.py
+      - name: Exercise AVB flags, signing, layout and preservation for both variants
+        run: |
+          set -euo pipefail
+          if ! command -v lz4; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends liblz4-tool
+          fi
+          python3 -u test_os3.py
+      - name: Build, mount read-only and compare EROFS module fixtures
+        run: |
+          set -euo pipefail
+          cp ../marble68/{erofs_test.py,mkfs.sh} .
+          ln -s Marble68-OS3-3xx-test.zip build68.zip
+          unzip -q Marble68r2.zip 'runtime/*' -d trial
+          chmod +x mkfs.sh trial/runtime/lib/ld-linux-aarch64.so.1 trial/runtime/bin/mkfs.erofs.real
+          python3 -u erofs_test.py
+          python3 -u vendor_test.py
+          sha256sum Marble68-OS3-3xx-test.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: .github/recovery68r2/Marble68-OS3-3xx-test.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
