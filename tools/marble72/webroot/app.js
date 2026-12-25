@@ -83,6 +83,11 @@ async function sample(){
   const tc=t/10,ma=Math.abs(i/1000);
   el('values').textContent=[Number.isFinite(tc)?tc.toFixed(1)+' °C':'—',Number.isFinite(p)?p+'%':'—',Number.isFinite(ma)?Math.round(ma)+' мА':'—'].join(' · ');
   if(max>0&&Number.isFinite(bl))el('values').textContent+=' · экран '+bl+'/'+max;
+  if(automatic){
+   const [x,y]=(await run('status')).split(' ');
+   buttons.forEach((btn,j)=>btn.setAttribute('aria-pressed',String(x===y&&+x===j)));
+   el('note').textContent=(x===y?'Активен '+names[x]:'У драйверов разные значения')+'\nАвтопрофили включены';
+  }
   const ctx=el('chart').getContext('2d');ctx.clearRect(0,0,600,164);
   [tc,ma].forEach((v,k)=>{
    const a=series[k];if(!Number.isFinite(v))return;
