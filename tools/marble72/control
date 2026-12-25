@@ -10,8 +10,11 @@ arg=${2:-}
 pkg=${3:-}
 transient=0
 case "$op" in audit|sample|manual|sun|on|off|info|rule|tick|status|restore|next|0|1|2|3|start|stop|clear) ;; *) fail "Неизвестный режим";; esac
-mkdir .profile-lock 2>/dev/null || fail "Повторите через несколько секунд"
-trap 'rm -f choice.new; rmdir .profile-lock' EXIT
+case "$op" in
+ sample|info|audit) ;;
+ *) mkdir .profile-lock 2>/dev/null || fail "Повторите через несколько секунд"
+trap 'rm -f choice.new; rmdir .profile-lock' EXIT;;
+esac
 set -- /sys/module/*/parameters/marble_profile
 [ "$#" -eq 2 ] || fail "Нужны оба драйвера Marble 72"
 a=$1; b=$2
@@ -29,11 +32,23 @@ status(){
 case "$op" in
 audit)
  echo "Диагностика · только чтение"
+ echo "WALT и GPU · $a = $x · $b = $y"
+ for panel in /sys/class/backlight/*; do
+  [ -r "$panel/brightness" ] || continue
+  echo "Экран ${panel##*/} · запрос $(cat "$panel/brightness") · факт $(cat "$panel/actual_brightness" 2>/dev/null || echo '?') · максимум $(cat "$panel/max_brightness" 2>/dev/null || echo '?') · единицы драйвера"
+ done
+ for unit in cpu memory io; do
+  [ -r "/proc/pressure/$unit" ] || continue
+  awk -v unit="$unit" '$1=="some"{split($2,v,"=");print "Ожидание "unit" за 10 с · "v[2]"%"}' "/proc/pressure/$unit"
+ done
+ for f in /sys/power/suspend_stats/success /sys/power/suspend_stats/fail /sys/power/suspend_stats/last_failed_dev; do
+  [ -r "$f" ] && echo "Сон · ${f##*/} · $(cat "$f")"
+ done
  for i in 0 4 7; do
   p=/sys/devices/system/cpu/cpufreq/policy$i
   [ -r "$p/scaling_cur_freq" ] && echo "CPU$i · $(cat "$p/scaling_governor") · $(cat "$p/scaling_cur_freq") кГц"
  done
- for f in /sys/class/kgsl/kgsl-3d0/devfreq/governor /sys/class/kgsl/kgsl-3d0/devfreq/cur_freq /sys/block/zram0/comp_algorithm /sys/kernel/mm/lru_gen/enabled /sys/block/sda/queue/scheduler /sys/bus/platform/drivers/ufshcd-qcom/*ufs*/auto_hibern8 /sys/class/backlight/*/actual_brightness; do
+ for f in /sys/class/kgsl/kgsl-3d0/devfreq/governor /sys/class/kgsl/kgsl-3d0/devfreq/cur_freq /sys/block/zram0/comp_algorithm /sys/kernel/mm/lru_gen/enabled /sys/block/sda/queue/scheduler /sys/bus/platform/drivers/ufshcd-qcom/*ufs*/auto_hibern8; do
   [ -r "$f" ] && echo "${f##*/} · $(cat "$f" 2>/dev/null)"
  done
  awk '$3>0 {printf "ZRAM · %.0f МиБ → %.0f МиБ\n",$1/1048576,$3/1048576}' /sys/block/zram0/mm_stat 2>/dev/null
@@ -101,7 +116,7 @@ rollback(){
  [ "$ok" = 1 ] && [ "$(cat "$a"):$(cat "$b")" = "$x:$y" ] || fail "Откат неполный. Перезагрузите телефон."
  fail "Не удалось применить профиль. Прежние значения восстановлены."
 }
-echo "$op" > choice.new || fail "Не удалось сохранить профиль"
+[ "$transient" = 1 ] || echo "$op" > choice.new || fail "Не удалось сохранить профиль"
 trap 'rollback' HUP INT TERM
 echo "$op" > "$a" && echo "$op" > "$b" && [ "$(cat "$a"):$(cat "$b")" = "$op:$op" ] || rollback
 if [ "$transient" = 0 ]; then
