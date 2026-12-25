@@ -316,7 +316,6 @@ PY
     anchor = 'sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"\n'
     if script.count(anchor) != 1:
         raise SystemExit("ThinLTO checksum insertion point changed")
-    script = script.replace(anchor, anchor + INSERT, 1)
     checksum_anchor = 'sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"\n'
     checksum_dump = (
         'sha256sum $(awk \'{print $2}\' "$repo/config/thinlto-sources.sha256") '
@@ -325,6 +324,7 @@ PY
     if script.count(checksum_anchor) != 1:
         raise SystemExit("ThinLTO checksum verification anchor changed")
     script = script.replace(checksum_anchor, checksum_dump + checksum_anchor, 1)
+    script = script.replace(anchor, anchor + INSERT, 1)
     script_path.write_text(script)
     subprocess.run(["bash", "-n", str(script_path)], check=True)
 
