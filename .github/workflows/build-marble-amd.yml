@@ -3,8 +3,9 @@ name: Marble 6.6.165 AMD full rebuild
 
 on:
   push:
-    branches: [work/marble69-walt-qos]
+    branches: [work/marble70-power]
     paths:
+      - '.github/marble70/**'
       - "patches/kernel/walt-input-qos.patch"
       - ".github/scripts/walt-qos.c.in"
       - ".github/workflows/build-marble-amd.yml"
@@ -130,6 +131,16 @@ jobs:
           d;}' .github/scripts/walt-qos.c.in > test-qos.c
           gcc -Wall -Werror test-qos.c -o test-qos
           ./test-qos
+
+      - name: Apply and test Marble 70 power policies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          patch="$GITHUB_WORKSPACE/.github/marble70/power.patch"
+          git apply --check "$patch"
+          git apply "$patch"
+          python3 "$GITHUB_WORKSPACE/.github/marble70/test.py" .
 
       - name: Upload ThinLTO source checksum diagnostics
         if: always()
