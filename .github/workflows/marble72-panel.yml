@@ -1,0 +1,34 @@
+name: Check panel capabilities in shipped DTBO
+on:
+  push:
+    branches: [work/marble72-display]
+    paths: ['.github/workflows/marble72-panel.yml']
+permissions:
+  contents: read
+jobs:
+  panel:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          set -eu
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/marble-6.6.165-71-walt-skyward/Marble-6.6.165-71-Universal-Ports-Skyward.zip" -o base.zip
+          echo "31f19dda3d86adf10106ca3e1321ae0b11f898457138055921b276f2b069c16e  base.zip" | sha256sum -c -
+          python3 - <<'PY'
+          import zipfile,struct
+          with zipfile.ZipFile("base.zip") as z:
+              for n in z.namelist():
+                  if not n.endswith('dtbo'):continue
+                  b=z.read(n)
+                  print(n,len(b))
+                  magic,total,h,e,num,off=struct.unpack_from(">6I",b)
+                  if magic!=0xd7b7ab1e:continue
+                  for i in range(num):
+                      size,pos=struct.unpack_from(">2I",b,off+e*i)
+                      buf=b[pos:pos+size]
+                      if b'mdss-dsi' in buf:open(n.replace('/','_')+str(i)+'.dtb','wb').write(buf)
+          PY
+          command -v dtc || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
+          for f in *.dtb; do
+            echo "$f"
+            dtc -q -q -q -I dtb -O dts "$f" | grep -Ei 'panel-name|bl-max-level|brightness-max-level|hbm-reg53|hbm-on-command =|hbm-off-command =|hbm-on-command-update|bl-inverted|bl-min-level' | cut -c1-165 | sort -u | head -55 || true
+          done
