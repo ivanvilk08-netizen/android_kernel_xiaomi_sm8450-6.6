@@ -3,8 +3,9 @@ name: Marble 6.6.165 AMD full rebuild
 
 on:
   push:
-    branches: [work/marble72-display]
+    branches: [work/marble73-touch]
     paths:
+      - ".github/marble73-src/**"
       - '.github/marble72-src/**'
       - '.github/marble71-src/**'
       - '.github/marble70/**'
@@ -160,6 +161,17 @@ jobs:
           cd "$RUNNER_TEMP/marble"
           python3 "$GITHUB_WORKSPACE/.github/marble72-src/apply.py" .
           python3 "$GITHUB_WORKSPACE/.github/marble72-src/test.py" .
+          git -C src diff --check
+          git -C modules diff --check
+
+      - name: Apply Marble 73 Goodix and WALT source fixes
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          patch="$GITHUB_WORKSPACE/.github/marble73-src/touch.patch"
+          git apply --check "$patch"
+          git apply "$patch"
+          python3 "$GITHUB_WORKSPACE/.github/marble73-src/test.py"
           git -C src diff --check
           git -C modules diff --check
 
