@@ -1,0 +1,39 @@
+name: Marble 74 one overlay and migration checks
+on:
+  push:
+    branches: [work/marble74-scroll]
+    paths: ['.github/workflows/pre74.yml','.github/scripts/one74.py']
+permissions:
+  contents: read
+jobs:
+  overlays:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - run: |
+          set -eu
+          command -v fdtoverlay || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
+          curl -fsSL --retry 4 "https://github.com/$GITHUB_REPOSITORY/releases/download/marble-6.6.165-73-goodix-skyward/Marble-6.6.165-73-Edge-Skyward.zip" -o base.zip
+          echo 'f7d27996f19ddba0f39b5e67882d25dd902303ff0dacfb58e28b336e7746f807  base.zip' | sha256sum -c -
+          cp base.zip test.zip
+          python3 .github/scripts/one74.py test.zip compact
+          unzip -q test.zip 'stage/*'
+          PYTHONPATH=stage python3 - <<'PY'
+          import stage,zipfile,json,hashlib
+          from pathlib import Path
+          with zipfile.ZipFile("test.zip") as z, zipfile.ZipFile("base.zip") as old:
+              cfg=json.loads(z.read('profile.json'))
+              for pref in ('profiles/hypert-os406-marble/', 'profiles/os2-215-marble/', ''):
+                  profile=json.loads(z.read(pref+'profile.json')) if pref else None
+                  target=Path('target')
+                  stage.prepare_dtbo_payload({},z,pref,cfg,profile,None,None,{'dtbo':24<<20},target)
+                  assert target.read_bytes()==old.read(pref+'dtbo' if pref else 'hardware/universal-ports-dtbo')
+                  if pref:
+                      sha=hashlib.sha256(z.read(pref+'dtb')).hexdigest()
+                      assert stage.validate_profile_source({'dtbo':target},z,pref,sha)==pref
+                      assert not stage.validate_profile_source({'dtbo':target},z,pref,'0'*64)
+                  print('Matched Edge exactly',pref or 'generic')
+          PY
