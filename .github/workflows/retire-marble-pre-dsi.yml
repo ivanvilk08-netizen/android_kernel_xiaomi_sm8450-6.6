@@ -1,0 +1,22 @@
+name: Retire obsolete pre-DSI-fix build
+on:
+  push:
+    branches: [work/marble69-walt-qos]
+    paths: ['.github/workflows/retire-marble-pre-dsi.yml']
+permissions:
+  actions: write
+jobs:
+  retire:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          old="repos/$GITHUB_REPOSITORY/actions/runs/51735319362"
+          gh api "$old" > old.json
+          jq -e '.head_branch=="work/marble69-walt-qos" and .head_sha=="77efbc1af76a277947c68a59707efe06d0cbe2b0" and .workflow_id==464079008' old.json
+          if jq -e '.status == "in_progress"' old.json; then
+            gh api "$old/jobs" | jq -e '.jobs[]|select(.id==159933504391 and .conclusion=="failure")'
+            gh api --method POST "$old/cancel"
+          fi
