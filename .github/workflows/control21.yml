@@ -1,0 +1,42 @@
+name: Marble Control 2.1
+on:
+  push:
+    branches: [work/marble72-control-21]
+    paths: ['.github/workflows/control21.yml']
+permissions:
+  contents: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            tools/marble72
+            tools/test-control21
+          persist-credentials: false
+      - name: Simulate profile changes and upgrade
+        run: |
+          cd tools/test-control21
+          cp -r ../marble72 m72
+          for f in m72/*.sh m72/worker m72/control m72/measure; do sh -n "$f"; done
+          node --check m72/webroot/app.js
+          python3 mock72.py
+      - name: Verify package and publish separate prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: marble72-control-2.1
+          FILE: Marble72-ControlCenter-v2.1.zip
+        run: |
+          cd tools/marble72
+          chmod +x *.sh control worker measure
+          zip -q -X -9 "$FILE" module.prop control worker measure *.sh skip_mount webroot/index.html webroot/app.js
+          unzip -tq "$FILE"
+          sha256sum "$FILE" | tee SHA256SUMS
+          gh release create "$TAG" --target "$GITHUB_SHA" --draft --prerelease --title "Marble 72 • Control Center 2.1 • Nova" --notes "Nova KernelSU module for Marble 72. Install in Manager and reboot. No kernel changes. Skips redundant profile handling, validates previous rules on upgrade, refreshes the active profile in WebUI and reports display driver levels, suspend counters and PSI. Optional polling remains. Tested with simulated drivers only. Power savings and device compatibility have not been measured." "$FILE" SHA256SUMS
+          gh release download "$TAG" --dir verify --pattern "$FILE" --pattern SHA256SUMS
+          cmp SHA256SUMS verify/SHA256SUMS
+          cmp "$FILE" "verify/$FILE"
+          gh release edit "$TAG" --draft=false --prerelease
+          gh release view "$TAG" --json url,isDraft,assets --jq '{url,isDraft,assets:[.assets[]|{name,size,digest}]}'
