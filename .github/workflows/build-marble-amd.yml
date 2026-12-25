@@ -3,8 +3,9 @@ name: Marble 6.6.165 AMD full rebuild
 
 on:
   push:
-    branches: [work/marble71-balanced]
+    branches: [work/marble72-display]
     paths:
+      - '.github/marble72-src/**'
       - '.github/marble71-src/**'
       - '.github/marble70/**'
       - "patches/kernel/walt-input-qos.patch"
@@ -152,6 +153,15 @@ jobs:
           git apply --check "$patch"
           git apply "$patch"
           python3 "$GITHUB_WORKSPACE/.github/marble71-src/test.py" .
+
+      - name: Apply and test Marble 72 DBV and power changes
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          python3 "$GITHUB_WORKSPACE/.github/marble72-src/apply.py" .
+          python3 "$GITHUB_WORKSPACE/.github/marble72-src/test.py" .
+          git -C src diff --check
+          git -C modules diff --check
 
       - name: Upload ThinLTO source checksum diagnostics
         if: always()
