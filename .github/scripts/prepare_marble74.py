@@ -19,6 +19,13 @@ if sys.argv[1]=="inputs":
                      ("nova","e86bfeac6916f19d7be4f741e30c110c3359e39968955b80ed603b8620467d31")]:
         assert hashes[name]==digest(name+".zip")
         edit("inputs.py",old,hashes[name])
+    # Exact audit of both variants against the previous 3427 imports and
+    # the single added ZRAM stack BIO cleanup, including CRC and export class.
+    edit("inputs.py","assert len(row['used']) == 3427", """used = dict(row['used'])
+    assert len(used) == 3428 and sha(json.dumps(used,sort_keys=True).encode()) == '15196b25fcfe7a5a13e244982d0b9dd542623836b0e6561fcda3bc0a2b42b462'
+    print('Marble 74 ZRAM cleanup import',used.pop('bio_uninit'))
+    assert sha(json.dumps(used,sort_keys=True).encode()) == 'e18b8d9e29a57f561aef1ddce0d5f11d38af1668d59cb614c703d0d558098d04'
+    assert len(used) == 3427""")
     edit("verify.py","51582236980",os.environ["BUILD_ID"])
     if os.environ["BUILD_ID"]!="51582236980":
         edit("pack.py","profile['module_source_revision'] = MODULE_REV",
