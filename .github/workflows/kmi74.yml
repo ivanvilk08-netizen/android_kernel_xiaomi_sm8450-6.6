@@ -1,0 +1,39 @@
+name: Marble 74 audit exact kernel import delta
+on:
+  push:
+    branches: [work/marble74-scroll]
+    paths: ['.github/workflows/kmi74.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for run in 51803649975 51810371418; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" > list
+            for v in nova rootless; do
+              jq -e --arg v "marble66-165-$v-" '.artifacts[]|select(.name|startswith($v))' list > item
+              id=$(jq -er .id item)
+              sha=$(jq -er '.digest|split(":")[1]' item)
+              curl -fsSL --retry 4 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" -o a.zip
+              echo "$sha  a.zip" | sha256sum -c -
+              unzip -p a.zip '*kmi.json' > "$run-$v.json"
+            done
+          done
+          python3 - <<'PY'
+          import json,hashlib
+          for v in ('rootless','nova'):
+              a,b=[json.load(open(str(r)+'-'+v+'.json'))['sets'][0] for r in (51803649975,51810371418)]
+              for obj in [a,b]:
+                  used=obj['used']
+                  print(v,obj['early'],obj['modules'],len(used),str(used)[:165],hashlib.sha256(json.dumps(used,sort_keys=True).encode()).hexdigest())
+              x,y=a['used'],b['used']
+              print('New',sorted(set(y)-set(x))[:50],'Removed',sorted(set(x)-set(y))[:50])
+              if isinstance(x,dict):
+                  print('Changed', [k for k in x.keys()&y.keys() if x[k]!=y[k]][:25])
+          PY
