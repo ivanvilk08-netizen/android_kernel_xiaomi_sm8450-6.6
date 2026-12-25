@@ -1,0 +1,57 @@
+#include <assert.h>
+#include <stdio.h>
+#include <errno.h>
+#include <string.h>
+#define for_each_possible_cpu(i) for(i=0;i<8;i++)
+#define per_cpu(v,i) v[i]
+#define FREQ_QOS_MIN 1
+#define FREQ_QOS_MIN_DEFAULT_VALUE 0
+#define WQ_HIGHPRI 1
+#define pr_err(...) ((void)0)
+#define INIT_WORK(a,b) ((void)0)
+#define INIT_DELAYED_WORK(a,b) ((void)0)
+struct cpu_sync {int cpu;} sync_info[8];
+struct freq_qos_request {int active,min;} qos_req[8];
+struct cpufreq_policy {int constraints,min;} policies[3]={{0,1228800},{1,1555200},{2,1036800}};
+int refs,live,fail,inputboost_input_handler;
+void *input_boost_wq;
+void *alloc_workqueue(const char *n,int i,int j){live++;return &live;}
+void destroy_workqueue(void *w){live--;}
+int group(int i){return i<4?0:i<7?1:2;}
+struct cpufreq_policy *cpufreq_cpu_get(int i){
+ if(fail==i)return NULL;
+ refs++; return &policies[group(i)];
+}
+void cpufreq_cpu_put(struct cpufreq_policy *p){refs--;}
+int freq_qos_add_request(int *c,struct freq_qos_request *r,int t,int m){
+ if(fail==8+(r-qos_req))return -EINVAL;
+ r->active=1;r->min=m;return 1;
+}
+int freq_qos_request_active(struct freq_qos_request *r){return r->active;}
+void freq_qos_remove_request(struct freq_qos_request *r){r->active=0;}
+int input_register_handler(int *h){return fail==16?-ENOMEM:0;}
+@INIT@
+int floor_for(int cpu){
+ int f=0;for(int i=0;i<8;i++)if(group(cpu)==group(i)&&qos_req[i].min>f)f=qos_req[i].min;
+ return f;
+}
+int main(void){
+#ifndef BEFORE
+ for(fail=0;fail<=16;fail++){
+  assert(input_boost_init()<0);assert(!refs&&!live);
+  for(int i=0;i<8;i++)assert(!qos_req[i].active);
+ }
+#endif
+ fail=-1;assert(input_boost_init()==0);
+ for(int i=0;i<8;i++)assert(qos_req[i].active);
+ int ids[]={0,4,7};
+ for(int g=0;g<3;g++){
+  int i=ids[g];qos_req[i].min=1804800;assert(floor_for(i)==1804800);
+  qos_req[i].min=0;printf("CPU%d input floor %d kHz\n",i,floor_for(i));
+#ifdef BEFORE
+  assert(floor_for(i)==(g<2?policies[g].min:0));
+#else
+  assert(floor_for(i)==0 && !refs);
+#endif
+ }
+}
