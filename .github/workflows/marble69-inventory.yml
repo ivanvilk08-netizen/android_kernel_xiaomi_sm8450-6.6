@@ -1,0 +1,21 @@
+name: Compare Marble vendor trees
+on:
+  push:
+    branches: [work/marble69-walt-qos]
+    paths: ['.github/workflows/marble69-inventory.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          set -euo pipefail
+          git init -q
+          a=65014260f19ab34922f2a3a2069a90fc0191bf95
+          b=df092649826393f34e593295791805498079217e
+          git fetch -q --depth=1 https://github.com/tgiraud2007/android_kernel_xiaomi_sm8450-modules-6.6.git "$a"
+          git fetch -q --depth=1 https://github.com/pavelc4-labs/android_kernel_xiaomi_marble-modules-6.6.git "$b"
+          git diff --no-renames --name-only "$a" "$b" > paths.txt
+          cut -d/ -f1-3 paths.txt | sort | uniq -c
+          grep -vE '/(display-drivers|audio-kernel)/' paths.txt | head -100 || true
