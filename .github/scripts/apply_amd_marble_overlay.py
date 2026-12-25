@@ -157,23 +157,18 @@ if fn.count("clk_disable_unprepare(ice->iface_clk);") != 1:
 path.write_text(source[:start] + fn + source[end:])
 print("ICE resume cleanup applied: iface_clk then core_clk")
 PY
-# Preserve the exact outputs of AMD's Group E and ThinLTO patches.
-# Include newly created ALS/CWB headers even when ignored by Git.
+# Keep each external driver family coherent with AMD's reviewed KMI.
+# The WMA patch is against pavelc4-labs. Validate both inputs before use.
 fetch_pinned pavel https://github.com/pavelc4-labs/android_kernel_xiaomi_marble-modules-6.6.git df092649826393f34e593295791805498079217e
-git -C modules add -f -A -- .
-git -C modules diff --cached --name-only -z HEAD > amd-files.z
-test -s amd-files.z
-git -C modules checkout-index -f -z --stdin --prefix="$PWD/pavel/" < amd-files.z
-mv modules amd-modules
-mv pavel modules
-git -C modules status --short
-sha256sum --quiet -c "$repo/config/thinlto-sources.sha256"
 wma=qcom/opensource/wlan/qcacld-3.0/core/wma/src/wma_features.c
-test "$(git -C modules hash-object "$wma")" = ee8f16e6c8f2b87d846d369b5044ad4cc0c8171f
+for tree in modules pavel; do
+    test "$(git -C "$tree" hash-object "$wma")" = ee8f16e6c8f2b87d846d369b5044ad4cc0c8171f
+done
+cp "pavel/$wma" "modules/$wma"
 git -C modules apply --check "$overlay/patches/kernel/Marble69-WiFi.patch"
 git -C modules apply "$overlay/patches/kernel/Marble69-WiFi.patch"
 test "$(git -C modules hash-object "$wma")" = 840e9ce52af09db3c356c0fc8a953e5b50897505
-echo "Marble 69: pavelc4-labs modules with AMD driver overrides and Wi-Fi dump removed"
+echo "Marble 69: AMD drivers with pavelc4-labs WMA and Wi-Fi dump removed"
 # Driver declarations contain literal C pointers and Kbuild metacharacters.
 require_marker() {
     local rc
