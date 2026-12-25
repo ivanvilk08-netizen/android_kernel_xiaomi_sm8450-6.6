@@ -53,7 +53,14 @@ test = replace(test, '    for flags,variant in [(2,"nova"),(3,"rootless")]:\n   
         out=d/(version.decode()+variant)''')
 test = replace(test, '        inspect("overwrite-vendor")\n        st.stage(z,cfg,spec,out,out,variant,expected_mode="overwrite-vendor")',
                      '        inspect(mode)\n        st.stage(z,cfg,spec,out,out,variant,expected_mode=mode)')
+# The virtual vendor directory contains no ROM policy files. Isolate geometry
+# from ROM-specific replacements only in the synthetic fs_stage test.
+test = replace(test, "    st.recipes.fs_stage=fs_fixture", """    st.recipes.fs_stage=fs_fixture
+    import compat
+    compat.vendor_updates=lambda base,actions,rules: (actions,{})
+    print("Synthetic vendor for sizing only; ROM compatibility rules require a device image")""")
 Path("test_os3.py").write_text(test)
+print(Path("trial/stage/compat.py").read_text()[0:5100])
 # Compare both vendor profiles on the same real module bytes and verify readback.
 fixture = Path("../marble68/erofs_test.py").read_text()
 fixture = replace(fixture, '"vendor_dlkm",image) as bundle:', '"vendor",image) as bundle:')
