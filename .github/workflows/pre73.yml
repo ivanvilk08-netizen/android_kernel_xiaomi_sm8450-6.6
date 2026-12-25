@@ -1,0 +1,25 @@
+name: Marble 73 real device tree regression tests
+on:
+  push:
+    branches: [work/marble73-touch]
+    paths: ['.github/workflows/pre73.yml','.github/scripts/tree73.py']
+permissions:
+  contents: read
+jobs:
+  overlays:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - run: |
+          set -eu
+          command -v fdtoverlay || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
+          curl -fsSL --retry 4 "https://github.com/$GITHUB_REPOSITORY/releases/download/marble-6.6.165-72-walt-skyward/Marble-6.6.165-72-Universal-Ports-Skyward.zip" -o base.zip
+          echo 'a1307e74fd915cd9e780647813fe515fb85a315334897c594de381e7cb693718  base.zip' | sha256sum -c -
+          for v in Edge Legacy; do
+            cp base.zip test.zip
+            python3 .github/scripts/tree73.py test.zip "$v"
+            unzip -tq test.zip
+          done
