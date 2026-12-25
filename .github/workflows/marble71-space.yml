@@ -116,12 +116,19 @@ jobs:
           curl -fsSL --retry 4 "$gh_url" -o old71.zip
           echo '31f19dda3d86adf10106ca3e1321ae0b11f898457138055921b276f2b069c16e  old71.zip' | sha256sum -c -
           python3 - "$PACKAGE_ZIP" <<'PYTEST'
-          import sys,zipfile,io
+          import sys,zipfile,io,json,hashlib
           a,b=zipfile.ZipFile("old71.zip"),zipfile.ZipFile(sys.argv[1])
           assert a.namelist()==b.namelist()
           for n in a.namelist():
               if n in ('META-INF/com/google/android/update-binary','install.sh','stage/stage.py'): continue
-              if n.endswith('components.zip'):
+              if n=='profile.json':
+                  left,right=[json.loads(z.read(n)) for z in (a,b)]
+                  for z,obj in ((a,left),(b,right)):
+                      for variant in ('rootless','nova'):
+                          digest=obj['run50836339879'][variant].pop('components')
+                          assert digest==hashlib.sha256(z.read('payload/'+variant+'/components.zip')).hexdigest()
+                  assert left==right, [k for k in set(left)|set(right) if left.get(k)!=right.get(k)]
+              elif n.endswith('components.zip'):
                   x,y=[zipfile.ZipFile(io.BytesIO(z.read(n))) for z in (a,b)]
                   assert set(x.namelist())==set(y.namelist())
                   for k in x.namelist(): assert x.read(k)==y.read(k),k
