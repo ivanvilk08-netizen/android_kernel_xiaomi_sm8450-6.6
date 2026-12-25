@@ -1,0 +1,194 @@
+diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
+index e4145d9..201212d 100644
+--- a/drivers/block/zram/zram_drv.c
++++ b/drivers/block/zram/zram_drv.c
+@@ -213,10 +213,17 @@ static bool page_same_filled(void *ptr, unsigned long *element)
+ 	if (val != page[last_pos])
+ 		return false;
+ 
+-	for (pos = 1; pos < last_pos; pos++) {
+-		if (val != page[pos])
++	/* Keep the cheap edge rejection. Check four words per branch
++	 * on uniform pages without reading beyond the last word.
++	 */
++	for (pos = 1; pos + 3 < last_pos; pos += 4) {
++		if ((page[pos] ^ val) | (page[pos + 1] ^ val) |
++		    (page[pos + 2] ^ val) | (page[pos + 3] ^ val))
+ 			return false;
+ 	}
++	for (; pos < last_pos; pos++)
++		if (page[pos] != val)
++			return false;
+ 
+ 	*element = val;
+ 
+diff --git a/drivers/devfreq/governor_msm_adreno_tz.c b/drivers/devfreq/governor_msm_adreno_tz.c
+index 5fe8903..76ce443 100644
+--- a/drivers/devfreq/governor_msm_adreno_tz.c
++++ b/drivers/devfreq/governor_msm_adreno_tz.c
+@@ -18,8 +18,22 @@
+ #include <linux/qtee_shmbridge.h>
+ #include <linux/soc/qcom/msm_adreno_devfreq.h>
+ 
++#include <linux/moduleparam.h>
+ #include "governor.h"
+ 
++/* Shared profile IDs. Changes are sampled on the next event. */
++static unsigned int marble_profile = 1;
++module_param_named(marble_profile, marble_profile, uint, 0644);
++MODULE_PARM_DESC(marble_profile, "0 battery, 1 balanced, 2 performance, 3 gaming");
++
++static unsigned int marble_idle_us(void)
++{
++	static const unsigned int intervals[] = { 33334, 50000, 66667, 83334 };
++	unsigned int id = READ_ONCE(marble_profile);
++
++	return intervals[id < ARRAY_SIZE(intervals) ? id : 1];
++}
++
+ static DEFINE_SPINLOCK(tz_lock);
+ static DEFINE_SPINLOCK(sample_lock);
+ static DEFINE_SPINLOCK(suspend_lock);
+@@ -382,7 +396,7 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
+ 	 * nonzero work on the original DCVS path, including short bursts.
+ 	 */
+ 	if (stats->total_time && !priv->bin.busy_time &&
+-	    priv->bin.total_time >= CEILING) {
++	    priv->bin.total_time >= marble_idle_us()) {
+ 		level = devfreq_get_freq_level(devfreq, stats->current_frequency);
+ 		if (level >= 0 && level + 1 < devfreq->profile->max_state &&
+ 		    devfreq->profile->freq_table[level + 1] < *freq)
+diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
+index b5dd415..0749b68 100644
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -913,7 +913,8 @@ static int ufs_qcom_check_hibern8(struct ufs_hba *hba)
+ 	 * we might have scheduled out for long during polling so
+ 	 * check the state again.
+ 	 */
+-	if (time_after(jiffies, timeout))
++	if (!err && tx_fsm_val != TX_FSM_HIBERN8 &&
++	    time_after_eq(jiffies, timeout))
+ 		err = ufshcd_dme_get(hba,
+ 				UIC_ARG_MIB_SEL(MPHY_TX_FSM_STATE,
+ 					UIC_ARG_MPHY_TX_GEN_SEL_INDEX(0)),
+@@ -923,9 +924,10 @@ static int ufs_qcom_check_hibern8(struct ufs_hba *hba)
+ 		dev_err(hba->dev, "%s: unable to get TX_FSM_STATE, err %d\n",
+ 				__func__, err);
+ 	} else if (tx_fsm_val != TX_FSM_HIBERN8) {
+-		err = tx_fsm_val;
+-		dev_err(hba->dev, "%s: invalid TX_FSM_STATE = %d\n",
+-				__func__, err);
++		/* TX state zero must not be reported as a successful poll. */
++		err = -ETIMEDOUT;
++		dev_err(hba->dev, "%s: invalid TX_FSM_STATE = %u\n",
++				__func__, tx_fsm_val);
+ 	}
+ 
+ 	return err;
+diff --git a/kernel/power/main.c b/kernel/power/main.c
+index 91406c5..f2bf171 100644
+--- a/kernel/power/main.c
++++ b/kernel/power/main.c
+@@ -478,7 +478,18 @@ static ssize_t last_failed_step_show(struct kobject *kobj,
+ }
+ static struct kobj_attribute last_failed_step = __ATTR_RO(last_failed_step);
+ 
++/* Elapsed suspend time since boot, including platforms without HW counters.
++ * Read only, no suspend callbacks, timers or extra wakeups.
++ */
++static ssize_t marble_sleep_ms_show(struct kobject *kobj,
++				   struct kobj_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "%lld\n", ktime_to_ms(ktime_mono_to_any(0, TK_OFFS_BOOT)));
++}
++static struct kobj_attribute marble_sleep_ms = __ATTR_RO(marble_sleep_ms);
++
+ static struct attribute *suspend_attrs[] = {
++	&marble_sleep_ms.attr,
+ 	&success.attr,
+ 	&fail.attr,
+ 	&failed_freeze.attr,
+diff --git a/kernel/power/suspend.c b/kernel/power/suspend.c
+index 3324d46..0cff540 100644
+--- a/kernel/power/suspend.c
++++ b/kernel/power/suspend.c
+@@ -601,10 +601,9 @@ static int enter_state(suspend_state_t state)
+ 		trace_suspend_resume(TPS("sync_filesystems"), 0, true);
+ 
+ 		error = pm_sleep_fs_sync();
++		trace_suspend_resume(TPS("sync_filesystems"), 0, false);
+ 		if (error)
+ 			goto Unlock;
+-
+-		trace_suspend_resume(TPS("sync_filesystems"), 0, false);
+ 	}
+ 
+ 	pm_pr_dbg("Preparing system for sleep (%s)\n", mem_sleep_labels[state]);
+diff --git a/kernel/sched/walt/input-boost.c b/kernel/sched/walt/input-boost.c
+index 84424bd..ffd2a8f 100644
+--- a/kernel/sched/walt/input-boost.c
++++ b/kernel/sched/walt/input-boost.c
+@@ -16,8 +16,22 @@
+ #include <linux/sysfs.h>
+ #include <linux/pm_qos.h>
+ 
++#include <linux/moduleparam.h>
+ #include "walt.h"
+ 
++/* Shared profile IDs. Changes are sampled on the next event. */
++static unsigned int marble_profile = 1;
++module_param_named(marble_profile, marble_profile, uint, 0644);
++MODULE_PARM_DESC(marble_profile, "0 battery, 1 balanced, 2 performance, 3 gaming");
++
++static unsigned int marble_input_us(void)
++{
++	static const unsigned int intervals[] = { 200000, 150000, 100000, 125000 };
++	unsigned int id = READ_ONCE(marble_profile);
++
++	return intervals[id < ARRAY_SIZE(intervals) ? id : 1];
++}
++
+ #define input_boost_attr_rw(_name)		\
+ static struct kobj_attribute _name##_attr =	\
+ __ATTR(_name, 0644, show_##_name, store_##_name)
+@@ -53,8 +67,7 @@ static struct work_struct input_boost_work;
+ static bool sched_boost_active;
+ 
+ static struct delayed_work input_boost_rem;
+-static u64 last_input_time;
+-#define MIN_INPUT_INTERVAL (150 * USEC_PER_MSEC)
++static atomic64_t last_input_time = ATOMIC64_INIT(0);
+ 
+ static DEFINE_PER_CPU(struct freq_qos_request, qos_req);
+ 
+@@ -165,7 +178,7 @@ static void do_input_boost(struct work_struct *work)
+ static void inputboost_input_event(struct input_handle *handle,
+ 		unsigned int type, unsigned int code, int value)
+ {
+-	u64 now;
++	s64 now, last;
+ 	int cpu;
+ 	int enabled = 0;
+ 
+@@ -178,15 +191,14 @@ static void inputboost_input_event(struct input_handle *handle,
+ 	if (!enabled)
+ 		return;
+ 
++	last = atomic64_read(&last_input_time);
+ 	now = ktime_to_us(ktime_get());
+-	if (now - last_input_time < MIN_INPUT_INTERVAL)
+-		return;
+-
+-	if (work_pending(&input_boost_work))
++	if (now - last < marble_input_us() || work_pending(&input_boost_work))
+ 		return;
+ 
+-	queue_work(input_boost_wq, &input_boost_work);
+-	last_input_time = ktime_to_us(ktime_get());
++	/* Two input devices may report a touch in parallel. */
++	if (atomic64_cmpxchg(&last_input_time, last, now) == last)
++		queue_work(input_boost_wq, &input_boost_work);
+ }
+ 
+ static int inputboost_input_connect(struct input_handler *handler,
