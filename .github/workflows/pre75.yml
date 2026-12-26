@@ -2,7 +2,7 @@ name: Marble 75 dry run with 74 inputs (no upload)
 on:
   push:
     branches: [work/marble74-fit]
-    paths: ['.github/scripts/prepare_marble75.py', '.github/workflows/pre75.yml']
+    paths: ['.github/scripts/fit75.py', '.github/scripts/codec75.py', '.github/workflows/pre75.yml']
 permissions:
   contents: read
   actions: read
