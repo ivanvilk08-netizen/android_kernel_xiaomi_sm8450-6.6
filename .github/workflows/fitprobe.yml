@@ -39,7 +39,7 @@ jobs:
           s=s.replace('                data=recipes.payload(parts,actions[name])','''                data=recipes.payload(parts,actions[name])
                           if len(data)>1000000:
                               print(name,len(data))
-                              Path(name.split('/')[-1]).write_bytes(data)'''.replace('\n          ','\n'))
+                              Path(name.split('/')[-1]).write_bytes(data)''')
           exec(s)
           with zipfile.ZipFile("build68.zip") as archive:
               for args in ('-C65536 -Efragments,dedupe','-C65536 -Eall-fragments','-C65536 -Eztailpacking','-C131072 -Efragments,dedupe','-C65536 -zdeflate,level=9','-C65536 -zlzma,level=6'):
