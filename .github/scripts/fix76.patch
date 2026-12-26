@@ -1,0 +1,154 @@
+--- a/modules/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_core.c
++++ b/modules/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_core.c
+@@ -1282,6 +1282,17 @@
+ 	mutex_unlock(&dev->mutex);
+ }
+ 
++/* Keep the event packet in controller units. The two axes need not
++ * have the same scanning ratio. A missing range means native units.
++ */
++static unsigned int goodix_axis76(unsigned int pos, unsigned int range,
++                                 unsigned int panel)
++{
++	if (!range || range == panel)
++		return min(pos, panel);
++	return (u64)min(pos, range) * panel / range;
++}
++
+ static void goodix_ts_report_finger(struct input_dev *dev,
+ 		struct goodix_touch_data *touch_data,
+ 		bool invert_xy)
+@@ -1289,42 +1300,34 @@
+ 	struct goodix_ts_core *cd = input_get_drvdata(dev);
+ 	unsigned int touch_num = touch_data->touch_num;
+ 	int i;
+-	int resolution_factor;
++	unsigned int x, y;
+ 
+ 	mutex_lock(&dev->mutex);
+ 
+ 	for (i = 0; i < GOODIX_MAX_TOUCH; i++) {
+ 		if (touch_data->coords[i].status == TS_TOUCH) {
+-			/*
+-				Make sure the Touch function works properly regardless of
+-				whether the TouchIC firmware supports the super-resolution
+-				scanning function
+-			*/
+-			if (cd->ic_info.other.screen_max_x > cd->board_data.panel_max_x) {
+-				resolution_factor = cd->ic_info.other.screen_max_x / cd->board_data.panel_max_x;
+-				touch_data->coords[i].x /= resolution_factor;
+-				touch_data->coords[i].y /= resolution_factor;
+-			} else {
+-				resolution_factor = cd->board_data.panel_max_x / cd->ic_info.other.screen_max_x;
+-				touch_data->coords[i].x *= resolution_factor;
+-				touch_data->coords[i].y *= resolution_factor;
+-			}
+-
++			x = goodix_axis76(touch_data->coords[i].x,
++					cd->ic_info.other.screen_max_x,
++					invert_xy ? cd->board_data.panel_max_y :
++						    cd->board_data.panel_max_x);
++			y = goodix_axis76(touch_data->coords[i].y,
++					cd->ic_info.other.screen_max_y,
++					invert_xy ? cd->board_data.panel_max_x :
++						    cd->board_data.panel_max_y);
+ 			if (invert_xy)
+-				swap(touch_data->coords[i].x,
+-						touch_data->coords[i].y);
++				swap(x, y);
+ 
+ 			ts_debug("report: id[%d], x %d, y %d, w %d", i,
+-				touch_data->coords[i].x,
+-				touch_data->coords[i].y,
++				x,
++				y,
+ 				touch_data->coords[i].w);
+ 
+ 			input_mt_slot(dev, i);
+ 			input_mt_report_slot_state(dev, MT_TOOL_FINGER, true);
+ 			input_report_abs(dev, ABS_MT_POSITION_X,
+-					touch_data->coords[i].x);
++					x);
+ 			input_report_abs(dev, ABS_MT_POSITION_Y,
+-					touch_data->coords[i].y);
++					y);
+ 			input_report_abs(dev, ABS_MT_TOUCH_MAJOR,
+ 					touch_data->coords[i].w);
+ 		} else {
+@@ -1378,7 +1381,7 @@
+ 	struct goodix_ts_esd *ts_esd = &core_data->ts_esd;
+ 	int ret;
+ 
+-	ts_esd->irq_status = true;
++	WRITE_ONCE(ts_esd->irq_status, true);
+ 	core_data->irq_trig_cnt++;
+ 	/* inform external module */
+ 	mutex_lock(&goodix_modules.mutex);
+@@ -1728,7 +1731,8 @@
+ 	const struct goodix_ts_hw_ops *hw_ops = cd->hw_ops;
+ 	int ret = 0;
+ 
+-	if (ts_esd->irq_status)
++	/* Consume only interrupts seen before this check. */
++	if (xchg(&ts_esd->irq_status, false))
+ 		goto exit;
+ 
+ 	if (!atomic_read(&ts_esd->esd_on))
+@@ -1746,7 +1750,6 @@
+ 	}
+ 
+ exit:
+-	ts_esd->irq_status = false;
+ 	if (atomic_read(&ts_esd->esd_on))
+ 		schedule_delayed_work(&ts_esd->esd_work, 2 * HZ);
+ }
+--- a/src/drivers/devfreq/governor_msm_adreno_tz.c
++++ b/src/drivers/devfreq/governor_msm_adreno_tz.c
+@@ -367,11 +367,21 @@
+ 		work <= busy && work * 100 <= recent * 4;
+ }
+ 
++static int marble_next_level(int level, int delta, unsigned int count)
++{
++	/* A DCVS delta can be signed. Widen before addition and never
++	 * turn an out-of-range negative result into a boost to max.
++	 */
++	if (delta <= -(int)count || delta >= (int)count)
++		return level;
++	return clamp_t(s64, (s64)level + delta, 0, count - 1);
++}
++
+ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
+ {
+ 	int result = 0;
+ 	struct devfreq_msm_adreno_tz_data *priv = devfreq->data;
+-	struct devfreq_dev_status *stats = &devfreq->last_status;
++	struct devfreq_dev_status sample, *stats = &sample;
+ 	int val, level = 0;
+ 	int context_count = 0;
+ 	u64 busy_time;
+@@ -386,6 +396,10 @@
+ 		return result;
+ 	}
+ 
++	/* Load scaling belongs to this governor, not to other devfreq
++	 * consumers of the raw hardware sample.
++	 */
++	sample = devfreq->last_status;
+ 	*freq = stats->current_frequency;
+ 	priv->bin.total_time += stats->total_time;
+ 
+@@ -473,12 +487,7 @@
+ 	 * If the decision is to move to a different level, make sure the GPU
+ 	 * frequency changes.
+ 	 */
+-	if (val) {
+-		level += val;
+-		level = max(level, 0);
+-		level = min_t(int, level, devfreq->profile->max_state - 1);
+-	}
+-
++	level = marble_next_level(level, val, devfreq->profile->max_state);
+ 	*freq = devfreq->profile->freq_table[level];
+ 	return 0;
+ }
