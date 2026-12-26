@@ -105,6 +105,14 @@ if __name__=='__main__':
         p.write_text(once(p.read_text(),key,"    import fit75\n    changes[name]=fit75.stage(changes[name])\n    changes['stage/recipes.py']=fit75.recipes(changes['stage/recipes.py'])\n"+key))
     elif phase=='tests':
         p=Path('test_os3.py')
-        s=once(p.read_text(),'32088064 if partition','26562560 if partition')
+        s=p.read_text()
+        a=s.index('    assert st.vendor_donor_size(')
+        b=s.index('    print("Preflight flags',a)
+        s=s[:a]+"""    def verify_fixed(limit):
+        st.require_fit("vendor",4*MiB,limit,st.fixed_capacity("vendor",limit,desc[3]))
+    verify_fixed(4*MiB+131072)
+    reject(lambda:verify_fixed(4*MiB+4096),"Resize disabled")
+"""+s[b:]
+        s=once(s,'32088064 if partition','26562560 if partition')
         s=once(s,'stat().st_size==7*MiB','stat().st_size==10*MiB')
         p.write_text(once(s,'stat().st_size==31*MiB','stat().st_size==29564928'))
