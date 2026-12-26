@@ -1,0 +1,23 @@
+name: Marble 75 test DLKM reader
+on:
+  push:
+    branches: [work/marble74-fit]
+    paths: ['.github/workflows/verify75.yml', '.github/scripts/read75.c', '.github/scripts/reader75.sh']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - run: |
+          bash .github/scripts/reader75.sh .github/scripts/read75.c
+          sudo apt-get install -y erofs-utils
+          mkdir xx
+          cp read75 xx/
+          mkfs.erofs -zlz4hc test.img xx
+          ./read75 test.img >result
+          head -c 100 result | od -c
