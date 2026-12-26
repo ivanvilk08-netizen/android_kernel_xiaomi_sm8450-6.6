@@ -1,0 +1,31 @@
+name: Marble original DTBO audit
+on:
+  push:
+    branches: [work/marble76]
+    paths: [.github/workflows/audit76.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - run: |
+          cd .github/scripts
+          python3 - <<'PY'
+          from tree73 import *
+          data=subprocess.check_output(['curl','-fsSL','--retry','3','https://raw.githubusercontent.com/BaSO4X/marble_rom_build/53db2d2bd5ddc359b20463b5af733cf261aa63f0/firmware/images/dtbo.img'])
+          assert sha(data)=='534314b025c7c039e57fc90307218a09e53a32d36bbcb47f964f6c06c8cdfca8'
+          _,_,_,stride,count,table,page,_=num(data[:32])
+          for i in range(count):
+            n,off=num(data[table+i*stride:table+i*stride+8])
+            f=data[off:off+n]
+            t=props(f);v=t['']
+            print(i,n,sha(f),{k:num(v[k][1]) for k in ('qcom,msm-id','xiaomi,miboard-id','qcom,board-id') if k in v})
+            if 'xiaomi,miboard-id' in v and num(v['xiaomi,miboard-id'][1])==(15,0):
+              print({k:x.hex() for k,(_,x) in touch(t).items()})
+              print([p for p in t if 'touch@' in p or 'goodix' in p][:20])
+          PY
