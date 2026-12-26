@@ -1,9 +1,9 @@
-name: Marble 74 WALT and GPU kernel build
+name: Marble 75 EROFS kernel build
 # Source overlays are verified using Git blob SHA-1 (header + bytes).
 
 on:
   push:
-    branches: [work/marble74-scroll]
+    branches: [work/marble74-fit]
     paths:
       - ".github/marble74-src/**"
       - ".github/marble73-src/**"
@@ -202,7 +202,11 @@ jobs:
           clang --version
           export CCACHE_BASEDIR="$RUNNER_TEMP/marble"
           ccache -z
+          root="$RUNNER_TEMP/marble"
+          bash "$root/src/scripts/config" --file "$root/out/.config" -e EROFS_FS_ZIP_DEFLATE -e EROFS_FS_ZIP_LZMA
           python3 -u ci/marble-build.py --kernel
+          grep -qx CONFIG_EROFS_FS_ZIP_DEFLATE=y "$root/out/.config"
+          grep -qx CONFIG_EROFS_FS_ZIP_LZMA=y "$root/out/.config"
 
       - name: Check Nova built-in symbols
         if: env.VARIANT == 'nova'
