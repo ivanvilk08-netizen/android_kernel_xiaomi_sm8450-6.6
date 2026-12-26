@@ -20,6 +20,7 @@ jobs:
           unzip -q build68.zip 'stage/*' 'runtime/*' 'kernels/*' 'tools/lptools' -d trial
           cp .github/marble68/{erofs_test.py,mkfs.sh} .
           chmod +x mkfs.sh trial/runtime/lib/ld-linux-aarch64.so.1 trial/runtime/bin/mkfs.erofs.real
+          cp mkfs.sh base.sh
           python3 - <<'PY'
           import zlib,pathlib,re
           for n in ('rootless','nova'):
@@ -31,4 +32,24 @@ jobs:
           strings trial/tools/lptools|grep -E 'Failed to write partition|Best group|Free space|super partition' |head -16
           sed -n '/^def erofs_tar/,/^def /p' trial/stage/recipes.py
           grep -nE 'module|symlink' trial/stage/recipes.py|head -60
-          python3 erofs_test.py
+          cp mkfs.sh base.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("erofs_test.py").read_text().split('with zipfile.ZipFile("build68.zip")')[0]
+          s=s.replace('                data=recipes.payload(parts,actions[name])','''                data=recipes.payload(parts,actions[name])
+                          if len(data)>1000000:
+                              print(name,len(data))
+                              Path(name.split('/')[-1]).write_bytes(data)'''.replace('\n          ','\n'))
+          exec(s)
+          with zipfile.ZipFile("build68.zip") as archive:
+              for args in ('-C65536 -Efragments,dedupe','-C65536 -Eall-fragments','-C65536 -Eztailpacking','-C131072 -Efragments,dedupe','-C65536 -zdeflate,level=9','-C65536 -zlzma,level=6'):
+                  print('EXPERIMENT',args,flush=True)
+                  Path('mkfs.sh').write_text(Path('base.sh').read_text().replace('--workers=2 "$@"','--workers=1 "$@"').replace('exec ','''args=()
+          for f in "$@"; do case "$f" in -C65536) args+=('''+args+''');; -zlz4hc,level=12) '''+(':' if ' -z' in args else 'args+=("$f")')+''';; *) args+=("$f");;esac;done
+          set -- "${args[@]}"
+          exec ''').replace('#!/bin/sh','#!/bin/bash'))
+                  try:fixture(archive,'rootless')
+                  except Exception as e: print(e)
+          PY
+          for i in $(ls -S *.ko | head -2); do readelf -SW "$i" |head -35;done
+          sed -n '/^def fs_stage/,/^def [^f]/p' trial/stage/recipes.py
