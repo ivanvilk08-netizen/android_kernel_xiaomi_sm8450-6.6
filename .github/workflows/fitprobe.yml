@@ -1,0 +1,34 @@
+name: Marble 74 measure partitions
+on:
+  push:
+    branches: [work/marble74-fit]
+    paths: ['.github/workflows/fitprobe.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/marble68
+          persist-credentials: false
+      - run: |
+          set -eu
+          curl -fsSL --retry 4 "https://github.com/$GITHUB_REPOSITORY/releases/download/marble-6.6.165-74-skyward/Marble-6.6.165-74-Skyward.zip" -o build68.zip
+          echo 'fed232ba0a622199e82a60bf1dbdcb5bf32d831d69f3157d8056518906237cec  build68.zip' | sha256sum -c -
+          unzip -q build68.zip 'stage/*' 'runtime/*' 'kernels/*' 'tools/lptools' -d trial
+          cp .github/marble68/{erofs_test.py,mkfs.sh} .
+          chmod +x mkfs.sh trial/runtime/lib/ld-linux-aarch64.so.1 trial/runtime/bin/mkfs.erofs.real
+          python3 - <<'PY'
+          import zlib,pathlib,re
+          for n in ('rootless','nova'):
+           b=pathlib.Path('trial/kernels/'+n).read_bytes()
+           cfg=zlib.decompress(b[b.index(b'IKCFG_ST\x1f\x8b')+8:],31).decode()
+           print(n,[l for l in cfg.splitlines() if 'EROFS' in l or 'MODULE_COMPRESS' in l])
+          PY
+          ./mkfs.sh --help || true
+          strings trial/tools/lptools|grep -E 'Failed to write partition|Best group|Free space|super partition' |head -16
+          sed -n '/^def erofs_tar/,/^def /p' trial/stage/recipes.py
+          grep -nE 'module|symlink' trial/stage/recipes.py|head -60
+          python3 erofs_test.py
