@@ -1,0 +1,29 @@
+name: Marble 74 check Skyward EROFS
+on:
+  push:
+    branches: [work/marble74-fit]
+    paths: ['.github/workflows/recovery.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/marble68
+          persist-credentials: false
+      - run: |
+          set -eu
+          curl -fsSL --retry 4 "https://github.com/$GITHUB_REPOSITORY/releases/download/marble-6.6.165-74-skyward/Marble-6.6.165-74-Skyward.zip" -o build68.zip
+          echo 'fed232ba0a622199e82a60bf1dbdcb5bf32d831d69f3157d8056518906237cec  build68.zip' | sha256sum -c -
+          unzip -Z1 build68.zip|grep -E 'runtime/bin|erofs|recovery/'
+          python3 - <<'PY'
+          import zipfile,zlib,struct
+          b=zipfile.ZipFile("build68.zip").read("recovery/skyward-v4")
+          print(b[:12],len(b),b[4096:4104])
+          if b[4096:4098]==b'\x1f\x8b': b=zlib.decompress(b[4096:],31)
+          if b'IKCFG_ST' in b:
+              print([l for l in zlib.decompress(b[b.index(b'IKCFG_ST')+8:],31).decode().splitlines() if 'EROFS' in l])
+          PY
+          unzip -p build68.zip stage/recipes.py|sed -n '/^def inventory/,/^def erofs_tar/p' | head -90
