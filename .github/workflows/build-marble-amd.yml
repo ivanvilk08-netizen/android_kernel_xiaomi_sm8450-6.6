@@ -1,9 +1,9 @@
-name: Marble 75 EROFS kernel build
+name: Marble 76 Goodix and Adreno kernel build
 # Source overlays are verified using Git blob SHA-1 (header + bytes).
 
 on:
   push:
-    branches: [work/marble74-fit]
+    branches: [work/marble76]
     paths:
       - ".github/marble74-src/**"
       - ".github/marble73-src/**"
@@ -186,6 +186,16 @@ jobs:
           python3 "$GITHUB_WORKSPACE/.github/marble74-src/zram.py"
           python3 "$GITHUB_WORKSPACE/.github/marble74-src/test.py"
           git -C src diff --check
+
+      - name: Validate Marble coordinate scaling and GPU decisions
+        run: |
+          cd "$RUNNER_TEMP/marble"
+          patch="$GITHUB_WORKSPACE/.github/scripts/fix76.patch"
+          git apply --check "$patch"
+          git apply "$patch"
+          python3 "$GITHUB_WORKSPACE/.github/scripts/test76.py"
+          git -C src diff --check
+          git -C modules diff --check
 
       - name: Upload ThinLTO source checksum diagnostics
         if: always()
