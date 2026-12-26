@@ -26,6 +26,9 @@ jobs:
             t=props(f);v=t['']
             print(i,n,sha(f),{k:num(v[k][1]) for k in ('qcom,msm-id','xiaomi,miboard-id','qcom,board-id') if k in v})
             if 'xiaomi,miboard-id' in v and num(v['xiaomi,miboard-id'][1])==(15,0):
-              print({k:x.hex() for k,(_,x) in touch(t).items()})
-              print([p for p in t if 'touch@' in p or 'goodix' in p][:20])
+              data1=struct.pack('>16I',0xd7b7ab1e,64+n,32,32,1,32,2048,0,n,64,0,0,0,0,0,0)+f
+              print("single",sha(data1),original[2048])
+              for p in t:
+                if p.endswith('m16t-touch@0') and p.startswith('/fragment'):
+                  print(p,[(k,v.hex()[:40]) for k,(_,v) in t[p].items() if k in ('status','compatible','goodix,irq-gpio','interrupts','goodix,irq-flags','panel')])
           PY
