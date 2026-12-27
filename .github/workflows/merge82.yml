@@ -11,44 +11,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: amd
           repository: AMD178B/Marble-6.6-Porting
           ref: 6f8cff6878d021a70ec225a44e0b7a9099f859c5
           persist-credentials: false
       - run: |
           set -euo pipefail
-          curl -fsSL --retry 3 https://cdn.kernel.org/pub/linux/kernel/v6.x/incr/patch-6.6.165-166.xz -o p.xz
-          sha256sum p.xz
-          xzcat p.xz > patch
-          git apply --stat patch | tail -1
+          export GITHUB_WORKSPACE="$PWD/amd"
+          cd amd
           sed '/^fetch_source modules/d; /^grep -qx .*SUBLEVEL/q' ci/marble-sources.sh > audit.sh
           bash audit.sh
-          src="$RUNNER_TEMP/marble/src"
-          python3 -u - <<'PY'
-          from pathlib import Path
-          import subprocess as sp,sys,hashlib,concurrent.futures,os
-          root=Path(os.environ['RUNNER_TEMP'])/'marble/src'
-          files=["drivers/gpio/gpiolib.h","drivers/pinctrl/qcom/pinctrl-spmi-gpio.c","drivers/slimbus/messaging.c","drivers/slimbus/qcom-ngd-ctrl.c","drivers/usb/dwc3/gadget.c","drivers/virtio/virtio.c","include/asm-generic/tlb.h","include/net/xfrm.h","kernel/events/core.c","kernel/fork.c","mm/huge_memory.c","mm/madvise.c","mm/memory.c","mm/migrate.c","mm/vmscan.c","net/ipv6/netfilter/nf_conntrack_reasm.c","net/netfilter/nf_conntrack_netlink.c","net/netlink/genetlink.c","net/packet/af_packet.c","security/selinux/ss/services.c"]
-          def get(pair):
-           f,rev=pair
-           p=Path(rev)/f
-           p.parent.mkdir(parents=True,exist_ok=True)
-           sp.run(['curl','-fsSL','--retry','4','https://raw.githubusercontent.com/gregkh/linux/'+rev+'/'+f,'-o',p],check=True)
-          old='0ad7a9343d6d5b101c34035514f78da107e48a81'
-          new='92d8838b168bf8ed26c1ac4cc2704287f121cb75'
-          with concurrent.futures.ThreadPoolExecutor(5) as pool:list(pool.map(get,[(f,r) for f in files for r in (old,new)]))
-          sp.run(['git','-C',root,'apply','--index',*['--exclude='+f for f in files],Path('patch').resolve()],check=True)
-          for f in files:
-           current=root/f
-           r=sp.run(['git','merge-file','-p','-L','CURRENT','-L','BASE','-L','STABLE',current,Path(old)/f,Path(new)/f],stdout=sp.PIPE)
-           assert r.returncode<127
-           s=r.stdout.decode()
-           print('MERGE',f,r.returncode)
-           current.write_text(s)
-           if r.returncode:
-            import re
-            for i,m in enumerate(re.finditer('(?ms)^<<<<<<< CURRENT\\n(.*?)^=======\\n(.*?)^>>>>>>> STABLE\\n',s)):
-             print('CONFLICT',files.index(f),i,repr(m[1]),repr(m[2]))
-          sp.run(['git','-C',root,'diff','--check'])
-          sp.run(['git','-C',root,'add','-u'],check=True)
-          sp.run(['git','-C',root,'write-tree'],check=True)
-          PY
+          bash ../.github/scripts/stable82.sh
+          cd "$RUNNER_TEMP/marble/src"
+          grep -nE 'gclist|byseq' net/xfrm/xfrm_state.c|tail -10
+          grep -nE 'err_recovery_work|gadget_exit' drivers/usb/dwc3/core.c
+          git diff --cached --check 817611fab6bd61e2e38767e95662e347322a13a8 |head -15 || true
