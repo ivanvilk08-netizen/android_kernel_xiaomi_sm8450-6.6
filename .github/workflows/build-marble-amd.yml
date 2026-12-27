@@ -138,7 +138,15 @@ jobs:
                   frozen[name] = [after,*kind]
               require(len(changed)==256, "incomplete 166 contract")
               for row in rows:
-                  require(len(row["used"]) == 3428 and digest(row["used"]) == "73c02086b382397ffdf0671e8e211edab8a4f989d122d59ed2284b0dc1c47dcb", "166 import contract")
+                  added = {n:v for n,v in row['used'].items() if n not in frozen}
+                  print("EVO_EXTRA",json.dumps(added,sort_keys=True))
+                  print("EVO_DELTA",json.dumps({n:[v,row["kernel"].get(n)] for n,v in frozen.items() if row["kernel"].get(n)!=v},sort_keys=True))
+                  print("EVO_MISSING",sorted(frozen.keys()-row['used'].keys()))
+                  print("EVO_USED",digest(row['used']))
+                  kgsl = {'__rt_mutex_init','rt_mutex_lock','rt_mutex_unlock','rt_mutex_trylock'}
+                  require(set(added)==kgsl|{'bio_uninit'}, "KGSL and ZRAM additions")
+                  require(all(added[n][1]=='EXPORT_SYMBOL_GPL' for n in kgsl), "KGSL export class")
+                  require(digest({n:v for n,v in row['used'].items() if n not in kgsl}) == "73c02086b382397ffdf0671e8e211edab8a4f989d122d59ed2284b0dc1c47dcb", "166 import contract")
               print("166 only: verified 256 changed CRCs against 165 and all 3428 imports")
           '''+marker))
           PY
@@ -368,9 +376,16 @@ jobs:
           export CCACHE_BASEDIR="$RUNNER_TEMP/marble"
           ccache -z
           root="$RUNNER_TEMP/marble"
+          # KGSL is built after the kernel's unused symbol trimming pass.
+          for sym in __rt_mutex_init rt_mutex_lock rt_mutex_unlock rt_mutex_trylock; do
+            grep -Fxq "$sym" "$root/src/abi_symbollist.raw" || echo "$sym" >> "$root/src/abi_symbollist.raw"
+          done
           bash "$root/src/scripts/config" --file "$root/out/.config" -e EROFS_FS_ZIP_DEFLATE -e EROFS_FS_ZIP_LZMA
           python3 -u ci/marble-build.py --kernel
           grep -E '^CONFIG_(MTD_OOPS|QCOM_DDR_COOLING_DEVICE|SCHED_WALT|UCLAMP_TASK|INPUT_QCOM_HV_HAPTICS)=' "$root/out/.config" || :
+          for sym in __rt_mutex_init rt_mutex_lock rt_mutex_unlock rt_mutex_trylock; do
+            awk -v sym="$sym" '$2==sym && $3=="vmlinux" {print "KGSL_EXPORT",$0; seen=1} END {exit !seen}' "$root/out/Module.symvers"
+          done
           grep -qx CONFIG_EROFS_FS_ZIP_DEFLATE=y "$root/out/.config"
           grep -qx CONFIG_EROFS_FS_ZIP_LZMA=y "$root/out/.config"
 
