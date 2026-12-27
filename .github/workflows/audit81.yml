@@ -35,22 +35,14 @@ jobs:
            i=(i+110+h[11]+3)&~3
            x=ram[i:i+h[6]]
            i=(i+h[6]+3)&~3
-           if n in ['init.recovery.qcom.rc','init.recovery.marble.rc','system/etc/init/skyward-mtp.rc','lib/skyward-fastboot/modules/modules.load'] or n.endswith('.sh') and ('skyward' in n or 'module' in n):
-            print('SCRIPT',n,x.decode(errors='ignore')[:3500])
-           if n in ['system/bin/recovery','sbin/recovery'] or n.endswith('.so') and b'otg' in x.lower():
-            for t in re.findall(rb'[ -~]{5,}',x):
-             if re.search(rb'otg|/dev/block/sd|/usb|/mnt/media_rw|exfat|usb_storage|usb-storage',t,re.I) and len(t)<190:print('OTG',n,t)
-           if n.startswith('system/bin/') and (h[6]>1000000 or re.search('mount|skyward|usb|fat|sh$|module',n)): print("BIN",n,len(x))
-          print([n for n in z.namelist() if 'kernel' in n][:30])
-          for n in z.namelist():
-           if n.endswith('components.zip') and 'nova' in n:
-            import io
-            c=zipfile.ZipFile(io.BytesIO(z.read(n)))
-            print([v for v in c.namelist() if re.search(r'usb|xhci|typec|dwc3|vfat|exfat|uas.ko|kernel|Image',v)][:80])
-            for v in c.namelist():
-             if c.getinfo(v).file_size<14000000:continue
-             k=unpack(c.read(v))
-             if b'IKCFG_ST' in k:
-              for l in zlib.decompress(k[k.index(b'IKCFG_ST')+8:],31).decode().splitlines():
-               if re.search('USB_(STORAGE|XHCI|DWC3|OTG|UAS|ROLE)|TYPEC|EXFAT|VFAT|SCSI_DISK|BLK_DEV_SD',l):print('K',l)
+           if n=='system/bin/recovery':
+            for key in [b'/mnt/usb',b'/sys/class/block',b'/dev/block/',b'usb-storage',b'usb_storage',b'vfat',b'exfat',b'usb_host',b'usb_role',b'/sys/bus/usb',b'/sys/class/typec',b'otg_enable',b'/sys/block']:
+             for m in list(re.finditer(key,x))[:3]:
+              print('KEY',key,re.sub(rb'[^ -~]',b' ',x[m.start()-76:m.end()+96]))
+           if n.startswith('skyward/') or 'storage' in n or 'uas.' in n: print('SK',n)
+          k=unpack(z.read('kernels/nova'))
+          print("kernel",k[:24],len(k))
+          if b'IKCFG_ST' in k:
+           for l in zlib.decompress(k[k.index(b'IKCFG_ST')+8:],31).decode().splitlines():
+            if re.search('USB_(STORAGE|XHCI|DWC3|OTG|UAS|ROLE|HID)|TYPEC|EXFAT|VFAT|SCSI_DISK|BLK_DEV_SD|NLS_UTF8|SCSI_MOD|NLS_CODEPAGE_437|NLS_ISO8859_1',l):print('K',l)
           PY
