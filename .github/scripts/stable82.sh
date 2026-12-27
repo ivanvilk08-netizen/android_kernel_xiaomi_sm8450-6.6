@@ -16,8 +16,17 @@ p=Path('src/mm/mmu_gather.c')
 s=p.read_text()
 assert s.count('if (encoded_page_flags(page))')==1 and 'bool delay_rmap' in s
 p.write_text(s.replace('if (encoded_page_flags(page))','if (delay_rmap)'))
+# Android does not have the upstream DWC3 error recovery worker or its lock.
+d=Path('src/drivers/usb/dwc3')
+for name in ['core.h','gadget.c']:
+    assert all(v not in (d/name).read_text() for v in ['connect_mutex','err_recovery_work'])
+p=d/'core.c'
+s=p.read_text()
+line='\tmutex_init(&dwc->connect_mutex);\n'
+assert s.count(line)==1 and s.count('connect_mutex')==1
+p.write_text(s.replace(line,''))
 PY
-git -C src add mm/mmu_gather.c
+git -C src add mm/mmu_gather.c drivers/usb/dwc3/core.c
 grep -qx 'SUBLEVEL = 166' src/Makefile
 git -C src diff --cached --stat HEAD | tail -1
 echo "MERGED $(git -C src write-tree)"
