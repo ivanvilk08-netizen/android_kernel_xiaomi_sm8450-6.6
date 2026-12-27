@@ -15,7 +15,6 @@ jobs:
           persist-credentials: false
       - run: |
           export PYTHONPATH=$PWD/.github/scripts
-          command -v fdtoverlay || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
           set -eu
           curl -fsSL --retry 4 "https://github.com/$GITHUB_REPOSITORY/releases/download/marble-6.6.165-80-skyward/Marble-6.6.165-80-Skyward.zip" -o base.zip
           echo 'b0f704e863a4abe556e81c6fde7ee3ad080eaba68a002eaab529a4f3e60cde27  base.zip' | sha256sum -c -
