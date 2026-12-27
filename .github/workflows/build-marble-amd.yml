@@ -1,9 +1,9 @@
-name: Marble 76 Goodix and Adreno kernel build
+name: Marble 77 power and latency kernel build
 # Source overlays are verified using Git blob SHA-1 (header + bytes).
 
 on:
   push:
-    branches: [work/marble76]
+    branches: [work/marble77]
     paths:
       - ".github/marble74-src/**"
       - ".github/marble73-src/**"
@@ -194,6 +194,19 @@ jobs:
           git apply --check "$patch"
           git apply "$patch"
           python3 "$GITHUB_WORKSPACE/.github/scripts/test76.py"
+          git -C src diff --check
+          git -C modules diff --check
+
+      - name: Test Marble 77 input, power and display changes
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          scripts="$GITHUB_WORKSPACE/.github/scripts"
+          git apply --check "$scripts/fix77.patch"
+          git apply "$scripts/fix77.patch"
+          python3 "$scripts/test77.py"
+          python3 "$scripts/test76.py"
+          python3 "$scripts/../marble74-src/test.py"
           git -C src diff --check
           git -C modules diff --check
 
