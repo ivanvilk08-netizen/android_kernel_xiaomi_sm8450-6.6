@@ -1,9 +1,9 @@
-name: Marble 83 Linux 6.6.166 kernel build
+name: Marble 84 EvoX Linux 6.6.166 kernel build
 # Source overlays are verified using Git blob SHA-1 (header + bytes).
 
 on:
   push:
-    branches: [work/marble83]
+    branches: [work/marble84]
     paths:
       - ".github/marble74-src/**"
       - ".github/marble73-src/**"
@@ -98,16 +98,28 @@ jobs:
           lock=json.loads(p.read_text())
           assert lock['kernel_release']=='6.6.165-4k-marble-r1'
           lock['kernel_release']='6.6.166-4k-marble-r1'
-          lock['stable82']=dict(tag='v6.6.166',commit='92d8838b168bf8ed26c1ac4cc2704287f121cb75',merged_tree='5a9c79c5f07c7fd947d724eb718d48ddc1c40aa8')
+          for key,suffix,rev in [('kernel','','964348b15c07c1619c63179d498f146d6d443429'),('vendor_modules','-modules','6d7431efb8a676710e42f44f5c23652be9308abc'),('device_trees','-devicetrees','df72d9ecda1764dfdacd84ef5049da31447ef248')]:
+              lock['sources'][key].update(url='https://github.com/Evolution-X-Devices/kernel_xiaomi_sm8450'+suffix+'.git',branch='cnb-6.6',revision=rev)
+          lock.pop('stable',None)
           p.write_text(json.dumps(lock,indent=2)+'\n')
           p=Path('ci/marble-sources.sh')
           s=p.read_text()
-          a="grep -qx 'SUBLEVEL = 165' src/Makefile"
-          assert s.count(a)==1
-          p.write_text(s.replace(a,a+'''
-          bash "$GITHUB_WORKSPACE/.github/scripts/stable82.sh"
-          test "$(git -C src write-tree)" = 5a9c79c5f07c7fd947d724eb718d48ddc1c40aa8
-          '''.rstrip()))
+          a=s.index('git -C src apply --index "$repo/patches/kernel/stable-6.6.165.patch"')
+          b=s.index('git -C src apply "$repo/patches/kernel/ufs-resume.patch"',a)
+          s=s[:a]+'''grep -qx 'SUBLEVEL = 166' src/Makefile
+          test "$(git -C src rev-parse HEAD)" = 964348b15c07c1619c63179d498f146d6d443429
+          test "$(git -C modules rev-parse HEAD)" = 6d7431efb8a676710e42f44f5c23652be9308abc
+          # Replay the HyperOS display bridge, Goodix lifecycle and input stack.
+          fetch_pinned compat83 https://github.com/tgiraud2007/android_kernel_xiaomi_sm8450-modules-6.6.git 65014260f19ab34922f2a3a2069a90fc0191bf95
+          for d in display-drivers touch-drivers/goodix_berlin_driver; do
+            git -C compat83 archive HEAD "qcom/opensource/$d" | tar -x -C modules
+          done
+          cp "$GITHUB_WORKSPACE/.github/scripts/boost84.c" src/kernel/sched/walt/input-boost.c
+          # The 81 regression test exercises both sides of this exact fix.
+          grep -q 'u16 prev_flags = con->status.flags;' src/drivers/usb/typec/ucsi/ucsi.c
+          sed -i 's/u16 prev_flags = con->status.flags;/u8 prev_flags = con->status.flags;/' src/drivers/usb/typec/ucsi/ucsi.c
+          '''+s[b:]
+          p.write_text(s)
           p=Path('ci/marble_kmi.py')
           s=p.read_text()
           assert s.count('6.6.165-4k-marble-r1')==1
@@ -318,11 +330,11 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/marble"
           w="$GITHUB_WORKSPACE/wlan83"
-          python3 "$w/ci/check-wlan-recovery.py" modules
+          python3 "$w/ci/check-wlan-recovery.py" compat83
           for n in recovery rx-flush qmi-vote tx-ac-threshold on-retry; do
             git -C modules apply --whitespace=error-all "$w/patches/drivers/marble-wlan-$n.patch"
           done
-          git -C modules apply --whitespace=error-all "$GITHUB_WORKSPACE/.github/scripts/vendor83.patch"
+          git -C modules apply --exclude='qcom/opensource/wlan/*' --whitespace=error-all "$GITHUB_WORKSPACE/.github/scripts/vendor83.patch"
           git -C modules diff --check
           cd modules/qcom/opensource
           python3 - <<'PY'
@@ -358,6 +370,7 @@ jobs:
           root="$RUNNER_TEMP/marble"
           bash "$root/src/scripts/config" --file "$root/out/.config" -e EROFS_FS_ZIP_DEFLATE -e EROFS_FS_ZIP_LZMA
           python3 -u ci/marble-build.py --kernel
+          grep -E '^CONFIG_(MTD_OOPS|QCOM_DDR_COOLING_DEVICE|SCHED_WALT|UCLAMP_TASK|INPUT_QCOM_HV_HAPTICS)=' "$root/out/.config" || :
           grep -qx CONFIG_EROFS_FS_ZIP_DEFLATE=y "$root/out/.config"
           grep -qx CONFIG_EROFS_FS_ZIP_LZMA=y "$root/out/.config"
 
