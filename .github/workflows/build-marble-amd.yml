@@ -111,7 +111,24 @@ jobs:
           p=Path('ci/marble_kmi.py')
           s=p.read_text()
           assert s.count('6.6.165-4k-marble-r1')==1
-          p.write_text(s.replace('6.6.165-4k-marble-r1','6.6.166-4k-marble-r1'))
+          s=s.replace('6.6.165-4k-marble-r1','6.6.166-4k-marble-r1')
+          marker='    reserved = FROZEN.with_name'
+          assert s.count(marker)==1
+          p.write_text(s.replace(marker,'''    # New version contract only for complete 166 module sets.
+              digest = lambda obj: hashlib.sha256(json.dumps(obj,sort_keys=True).encode()).hexdigest()
+              require(digest(frozen) == "e18b8d9e29a57f561aef1ddce0d5f11d38af1668d59cb614c703d0d558098d04", "165 contract")
+              delta = REPO.parent / ".github/scripts/kmi166.tsv"
+              changed = set()
+              for line in delta.read_text().splitlines():
+                  name, before, after, *kind = line.split()
+                  require(name not in changed and frozen[name] == [before,*kind] and before != after, name)
+                  changed.add(name)
+                  frozen[name] = [after,*kind]
+              require(len(changed)==256, "incomplete 166 contract")
+              for row in rows:
+                  require(len(row["used"]) == 3428 and digest(row["used"]) == "73c02086b382397ffdf0671e8e211edab8a4f989d122d59ed2284b0dc1c47dcb", "166 import contract")
+              print("166 only: verified 256 changed CRCs against 165 and all 3428 imports")
+          '''+marker))
           PY
           git diff --check
           git diff -- config/upstream-lock.json ci/marble-sources.sh
@@ -364,10 +381,8 @@ jobs:
           print("ADDED",row["additional_kernel_imports"])
           assert r['checks'][0]['kmi']=='STATIC_MATCH'
           PY
-          echo verified > "$GITHUB_WORKSPACE/.self-checked"
 
       - name: Upload Image, modules, certificate and KMI report
-        if: always() && hashFiles('.self-checked') != ''
         uses: actions/upload-artifact@v4
         with:
           name: marble66-166-${{ matrix.variant }}-${{ github.sha }}
