@@ -9,39 +9,38 @@ jobs:
   inspect:
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
       - run: |
+          export PYTHONPATH=$PWD/.github/scripts
+          command -v fdtoverlay || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
           set -eu
           curl -fsSL --retry 4 "https://github.com/$GITHUB_REPOSITORY/releases/download/marble-6.6.165-80-skyward/Marble-6.6.165-80-Skyward.zip" -o base.zip
           echo 'b0f704e863a4abe556e81c6fde7ee3ad080eaba68a002eaab529a4f3e60cde27  base.zip' | sha256sum -c -
           unzip -Z1 base.zip|grep -E 'magisk|lz4|cpio|recovery/'
-          which lz4 || sudo apt-get install -y lz4
+          curl -fsSL https://raw.githubusercontent.com/tgiraud2007/android_kernel_xiaomi_sm8450-6.6/828187e31c110a2b29df6927cf7e07aaaf287242/drivers/usb/dwc3/dwc3-msm.c |grep -nE 'extcon|usb_psy|usb_role|usb-role|power_supply|vbus_regulator|otg_switch' |tail -65
           python3 - <<'PY'
-          import zipfile,zlib,struct,subprocess,re,hashlib
+          from tree79 import *
           z=zipfile.ZipFile("base.zip")
-          b=z.read("recovery/skyward-v4")
-          k,r=struct.unpack_from('<II',b,8)
-          off=4096+((k+4095)&~4095)
-          print("HDR",len(b),k,r,off,b[4096:4104],b[off:off+8],hashlib.sha256(b).hexdigest())
-          def unpack(x):
-           if x.startswith(b'\x1f\x8b'):return zlib.decompress(x,31)
-           if x[:4] in [b'\x02\x21\x4c\x18',b'\x04\x22\x4d\x18']:return subprocess.check_output(['lz4','-dc'],input=x)
-           return x
-          ram=unpack(b[off:off+r])
-          print('CPIO',ram[:12],len(ram))
-          i=0
-          while i<len(ram) and ram[i:i+6]==b'070701':
-           h=[int(ram[i+j:i+j+8],16) for j in range(6,110,8)]
-           n=ram[i+110:i+109+h[11]].decode()
-           i=(i+110+h[11]+3)&~3
-           x=ram[i:i+h[6]]
-           i=(i+h[6]+3)&~3
-           if n in ['skyward/device.toml','skyward/marble-510.toml']:print('TOML',n,x.decode())
-           if n in ['skyward/system-init','system/bin/recovery','system/bin/skyward-tools']:
-            for key in [b'otg',b'/sys/class/power_supply',b'usb_role',b'usb/role',b'typec/',b'extcon',b'usb host',b'USB host',b'usb-host',b'OTG mode',b'usb_otg']:
-             for m in list(re.finditer(key,x))[:3]:print('R',n,key,re.sub(rb'[^ -~]',b' ',x[m.start()-80:m.end()+90]))
+          c=zipfile.ZipFile(io.BytesIO(z.read('payload/nova/components.zip')))
+          print('COMP',c.namelist()[:20])
+          for n in z.namelist():
+           if 'modules' in n or 'vendor' in n: print('MOD',n[:80])
+          b=c.read(json.loads(c.read('recipe.json'))['vendor_boot']['dtb'])
+          off=0
+          while off<len(b):
+           i=b.find(b'\xd0\x0d\xfe\xed',off)
+           if i<0:break
+           off=i+word(b,i+4)
+           f=b[i:off]
+           if num(props(f)['']['qcom,msm-id'][1])==(591,65536):break
+          Path('base').write_bytes(f);Path('overlay').write_bytes(z.read('hardware/marble.dtbo')[64:])
+          subprocess.run(['fdtoverlay','-i','base','-o','result','overlay'],check=True)
+          t=props(Path('result').read_bytes())
+          for n,d in t.items():
+           if n.startswith('/__'):continue
+           if any(w in str(d.get('compatible')) for w in ['dwc3','glink','redriver','charger','usb-pd','ucsi','nb7v','usb-phy','usb2-phy','usb-role']):
+            print('DT',n,[(k,v[1]) for k,v in d.items() if k in ['status','compatible','extcon','phandle','dr_mode','usb-role-switch','vbus-supply','usb-psy-name','qcom,usb-psy-name','qcom,usb-psupply']])
           PY
-          unzip -p base.zip recovery/skyward-v4 > test.img
-          truncate -s $((100663296-64)) test.img
-          unzip -p base.zip recovery/skyward-avb-footer >>test.img
-          unzip -p base.zip stage/avbtool.py >avbtool.py
-          python3 avbtool.py info_image --image test.img
