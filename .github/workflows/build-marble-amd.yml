@@ -1,9 +1,9 @@
-name: Marble 80 video, ZRAM and GPU kernel build
+name: Marble 81 USB, UFS and CPU policy kernel build
 # Source overlays are verified using Git blob SHA-1 (header + bytes).
 
 on:
   push:
-    branches: [work/marble80]
+    branches: [work/marble81]
     paths:
       - ".github/marble74-src/**"
       - ".github/marble73-src/**"
@@ -251,6 +251,18 @@ jobs:
           python3 "$scripts/regress77.py"
           python3 "$scripts/test76.py"
           python3 "$scripts/../marble74-src/test.py"
+          git -C src diff --check
+          git -C modules diff --check
+
+      - name: Test OTG roles, offline CPU votes and UFS error handling
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          scripts="$GITHUB_WORKSPACE/.github/scripts"
+          python3 "$scripts/test81.py" baseline
+          git apply --check "$scripts/fix81.patch"
+          git apply "$scripts/fix81.patch"
+          python3 "$scripts/test81.py"
           git -C src diff --check
           git -C modules diff --check
 
