@@ -43,6 +43,8 @@ jobs:
               Path('dt').write_bytes(base)
               subprocess.run(['fdtoverlay','-i','dt','-o','merged','ov'],check=True)
               for p,props in tree79.props(Path('merged').read_bytes()).items():
+                  if props.get('phandle',(0,b''))[1]==(560).to_bytes(4,'big'):
+                      print("DDR",p,[(k,v.hex()[:300]) for k,(off,v) in props.items()][:18])
                   for k,(off,v) in props.items():
                       if ('gpu' in p and ('cooling-device'==k or 'qcom,gpu-freq'==k)) or ('ddr-cdev' in p and 'freq-table' in k):
                           print('MAP',p,k,tree79.num(v))
