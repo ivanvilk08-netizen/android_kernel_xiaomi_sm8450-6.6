@@ -20,30 +20,6 @@ jobs:
           curl -fsSL --retry 4 "https://github.com/$GITHUB_REPOSITORY/releases/download/marble-6.6.165-80-skyward/Marble-6.6.165-80-Skyward.zip" -o base.zip
           echo 'b0f704e863a4abe556e81c6fde7ee3ad080eaba68a002eaab529a4f3e60cde27  base.zip' | sha256sum -c -
           unzip -Z1 base.zip|grep -E 'magisk|lz4|cpio|recovery/'
-          python3 - <<'PY'
-          from tree79 import *
-          z=zipfile.ZipFile("base.zip")
-          c=zipfile.ZipFile(io.BytesIO(z.read('payload/nova/components.zip')))
-          import re
-          for n in c.namelist():
-           if n.startswith('files/'):
-            data=c.read(n)
-            if data[:4]!=b'\x7fELF':continue
-            name=re.findall(rb'\0name=([a-zA-Z0-9_-]+)\0',data)
-            if name and re.search(rb'usb|ucsi|dwc3|glink|charger|altmode|fsa4480|redriver|eud|battery',name[0]): print("MODULE",name,re.findall(rb'depends=([^\0]*)',data)[:1])
-          for m in re.findall(r'.{0,55}(?:ucsi|battery_charger|dwc3-msm|altmode-glink).{0,45}',c.read('recipe.json').decode()): print('RECIPE',m)
-          b=c.read(json.loads(c.read('recipe.json'))['vendor_boot']['dtb'])
-          off=0
-          while off<len(b):
-           i=b.find(b'\xd0\x0d\xfe\xed',off)
-           if i<0:break
-           off=i+word(b,i+4)
-           f=b[i:off]
-           if num(props(f)['']['qcom,msm-id'][1])==(591,65536):break
-          Path('base').write_bytes(f);Path('overlay').write_bytes(z.read('hardware/marble.dtbo')[64:])
-          subprocess.run(['fdtoverlay','-i','base','-o','result','overlay'],check=True)
-          t=props(Path('result').read_bytes())
-          for n,d in t.items():
-           if n.startswith('/__'):continue
-           if ('ucsi' in n or 'ssusb@a600000' in n and len(n.split('/'))<=6) and 'phy' not in n: print('DT',n,[(k,v[1]) for k,v in d.items() if k in ['status','compatible','phandle','remote-endpoint','dr_mode','usb-role-switch','vbus-supply','data-role','power-role','reg']])
-          PY
+          which lz4 || sudo apt-get install -y lz4
+          python3 .github/scripts/sky81.py base.zip build
+          python3 .github/scripts/sky81.py base.zip verify
