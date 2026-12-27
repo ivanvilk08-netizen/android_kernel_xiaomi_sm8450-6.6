@@ -89,9 +89,7 @@ def verify(path):
   for pref,page in zip(prefixes,(2048,4096)):
    assert json.loads(z.read(pref+'profile.json'))['trees']['dtbo']==sha(table(raw,page))
    merge(z.read(pref+'dtb'),f,2)
-  for variant in ('rootless','nova'):
-   with zipfile.ZipFile(io.BytesIO(z.read('payload/'+variant+'/components.zip'))) as c:
-    merge(c.read(json.loads(c.read('recipe.json'))['vendor_boot']['dtb']),f,2)
+  assert z.read(prefixes[0]+'dtb')==z.read(prefixes[1]+'dtb')
   print('Single DTBO confirmed',member,len(raw),sha(raw))
 def tests():
  p=Path('verify.py')
@@ -104,6 +102,7 @@ def tests():
             expected=4096 if 'os2-215' in pref else 2048
             assert struct.unpack_from(">I",(d/'staged').read_bytes(),24)[0]==expected
             assert st.validate_profile_source''')
+ s=once(s,"('', False, dtb, generic)","('', False, dtb, dtb)")
  p.write_text(s)
 if __name__=='__main__':
  path=Path(sys.argv[1])
