@@ -1,4 +1,4 @@
-name: Marble 84 installer size rehearsal with prior inputs
+name: Marble 84 paired tree rehearsal on 83
 on:
   push:
     branches: [work/marble84]
@@ -45,6 +45,44 @@ jobs:
             echo "$digest  $v.zip" | sha256sum -c -
             jq --arg key "$v" --arg d "$digest" '.[$key]=$d' digests.json > tmp && mv tmp digests.json
           done
+      - uses: actions/checkout@v4
+        with:
+          repository: Evolution-X-Devices/kernel_xiaomi_sm8450-devicetrees
+          ref: df72d9ecda1764dfdacd84ef5049da31447ef248
+          path: evo-dts
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Evolution-X-Devices/kernel_xiaomi_sm8450
+          ref: 964348b15c07c1619c63179d498f146d6d443429
+          path: evo-headers
+          sparse-checkout: |
+            include
+            scripts/dtc/include-prefixes
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Evolution-X-Devices/kernel_xiaomi_sm8450-modules
+          ref: 6d7431efb8a676710e42f44f5c23652be9308abc
+          path: evo-mods
+          persist-credentials: false
+      - name: Compile EvoX Ukee base and Marble PM8008 overlay
+        working-directory: .
+        run: |
+          set -euo pipefail
+          command -v dtc || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
+          extra=()
+          while read -r dir; do extra+=(-I "$(dirname "$dir")" -I "$dir"); done < <(find evo-mods evo-dts evo-headers -type d \( -name dt-bindings -o -name bindings -o -name include \) | sort)
+          find evo-mods evo-dts -name 'qcom,audio-ext-clk.h'
+          panel=evo-dts/qcom/display/display/marble-sde-display-mtp.dtsi
+          test "$(grep -c 'qcom,mdss-brightness-max-level = <4095>;' "$panel")" = 2
+          sed -i '/qcom,mdss-brightness-max-level = <4095>;/a\        mi,panel-on-dimming-delay = <120>;' "$panel"
+          for part in ukee marble-sm7475-pm8008-overlay; do
+            cpp -nostdinc "${extra[@]}" -I evo-dts -I evo-dts/qcom -I evo-headers/include -I evo-headers/scripts/dtc/include-prefixes -undef -D__DTS__ -x assembler-with-cpp "evo-dts/qcom/$part.dts" > "$part.pre"
+            dtc -q -@ -I dts -O dtb -o "$part.bin" "$part.pre"
+          done
+          fdtoverlay -i ukee.bin -o merged.bin marble-sm7475-pm8008-overlay.bin
+          sha256sum *.bin
       - name: Validate KMI, certificate, signed modules and source
         run: |
           set -euo pipefail
@@ -126,8 +164,26 @@ jobs:
           curl -fsSL --retry 4 "https://github.com/$GITHUB_REPOSITORY/releases/download/marble-6.6.166-83-skyward/Marble-6.6.166-83-Skyward.zip" -o base83.zip
           echo "5273c181433bf5e7c7a5d735f75206ea6b8916807ab8c48d7d3229ad7c2a4500  base83.zip" | sha256sum -c -
           test -s base83.zip
-          python3 ../scripts/dtcheck79.py "$PACKAGE_ZIP"
-          test "$(unzip -p "$PACKAGE_ZIP" hardware/marble.dtbo | sha256sum | cut -d' ' -f1)" = 871d648c4cc7914243dafea87a6d6b7fd17c28719bc7b28c8d802d4e784b584c
+          python3 - "$PACKAGE_ZIP" <<'PY'
+          import ast,sys,hashlib,zipfile,struct,json,tempfile
+          from pathlib import Path
+          with zipfile.ZipFile('base83.zip') as old, zipfile.ZipFile(sys.argv[1]) as z, tempfile.TemporaryDirectory() as d:
+              body=ast.parse(z.read('stage/stage.py'))
+              body.body=[n for n in body.body if isinstance(n,ast.FunctionDef) and n.name in ('validate_profile_source','marble_table')]
+              exec(compile(body,'stage.py','exec'))
+              f=Path(d)/'installed'
+              for prefix,page in [('profiles/hypert-os406-marble/',2048),('profiles/os2-215-marble/',4096)]:
+                  raw=old.read('hardware/marble.dtbo')
+                  f.write_bytes(raw[:24]+struct.pack('>I',page)+raw[28:])
+                  dtb=hashlib.sha256(old.read(prefix+'dtb')).hexdigest()
+                  assert validate_profile_source({'dtbo':f},z,prefix,dtb)==prefix
+                  assert marble_table(z,prefix)!=f.read_bytes()
+                  f.write_bytes(f.read_bytes()[:-1]+bytes([f.read_bytes()[-1]^1]))
+                  assert validate_profile_source({'dtbo':f},z,prefix,dtb)==''
+              print('Verified upgrade from 83 on 2K and 4K tables')
+          PY
+          python3 ../scripts/dtcheck84.py "$PACKAGE_ZIP"
+          test "$(unzip -p "$PACKAGE_ZIP" hardware/marble.dtbo | sha256sum | cut -d' ' -f1)" = c5df532f03f7bb88815404ff63f1c9c4b1a2d79711b0a36211ceb0383fa16136
           python3 - "$PACKAGE_ZIP" <<'PY'
           import sys,zipfile
           with zipfile.ZipFile(sys.argv[1]) as z:
