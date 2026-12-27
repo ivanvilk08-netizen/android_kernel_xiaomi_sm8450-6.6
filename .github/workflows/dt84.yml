@@ -25,7 +25,7 @@ jobs:
           ref: 964348b15c07c1619c63179d498f146d6d443429
           path: evo-headers
           sparse-checkout: |
-            include/dt-bindings
+            include
             scripts/dtc/include-prefixes
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -40,7 +40,9 @@ jobs:
           set -euo pipefail
           command -v dtc || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
           find . -name 'qcom_dma_heap_dt_constants.h' -o -name dt-bindings
-          ls -l evo-dts/qcom/{camera,audio,display} | head -15 || :
+          ls -l evo-headers/include/dt-bindings/arm/msm/qcom_dma_heap_dt_constants.h
+          find evo-headers/include/dt-bindings -xtype l | head -15 || :
+          ls -l evo-headers/include/dt-bindings/arm/msm/ | grep dma
           extra=()
           while read -r dir; do extra+=(-I "$(dirname "$dir")"); done < <(find evo-mods evo-dts evo-headers -type d -name dt-bindings)
           for part in ukee marble-sm7475-pm8008-overlay; do
