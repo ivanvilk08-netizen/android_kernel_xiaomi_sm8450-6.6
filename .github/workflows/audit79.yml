@@ -1,0 +1,34 @@
+name: Marble original DTBO audit
+on:
+  push:
+    branches: [work/marble79]
+    paths: [.github/workflows/audit79.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - run: |
+          cd .github/scripts
+          python3 - <<'PY'
+          from tree73 import *
+          data=subprocess.check_output(['curl','-fsSL','--retry','3','https://raw.githubusercontent.com/BaSO4X/marble_rom_build/53db2d2bd5ddc359b20463b5af733cf261aa63f0/firmware/images/dtbo.img'])
+          assert sha(data)=='534314b025c7c039e57fc90307218a09e53a32d36bbcb47f964f6c06c8cdfca8'
+          _,_,_,stride,count,table,page,_=num(data[:32])
+          for i in range(count):
+            n,off=num(data[table+i*stride:table+i*stride+8])
+            f=data[off:off+n]
+            t=props(f);v=t['']
+            print(i,n,sha(f),{k:num(v[k][1]) for k in ('qcom,msm-id','xiaomi,miboard-id','qcom,board-id') if k in v})
+            if 'xiaomi,miboard-id' in v and num(v['xiaomi,miboard-id'][1])==(15,0):
+              for p,ps in t.items():
+                if p.startswith('/__'): continue
+                panel='m16t_36_' in p
+                a={k:x.hex()[:90] for k,(_,x) in ps.items() if len(x)<100 and any(w in k for w in (['fps','refresh','idle','delay','sync','qsync','rate','dynamic','timing-switch','hfp','vfp','porch','clock','low-power','lp11','ulps'] if panel else ['idle-time','autosuspend','polling-delay','qcom,pm-qos','qcom,nap','qcom,slumber','qcom,governor','qcom,initial-pwrlevel','qcom,default-pwrlevel','residency','qcom,interval','qcom,disable-pc','qcom,hwcg','qcom,disable-lpm','qcom,enable-lpm','qcom,deep-sleep','qcom,bus-width']))}
+                if a: print('DT79',p,a)
+          PY
