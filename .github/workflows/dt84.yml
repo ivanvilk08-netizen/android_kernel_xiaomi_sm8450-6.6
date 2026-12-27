@@ -63,8 +63,10 @@ jobs:
           for p,t in props(f).items():
               if 'gpu' in p and 'cooling-device' in t or 'm16t-touch@0' in p or 'mi_ts_active/config' in p or 'ts_int_suspend/config' in p or p.endswith('_dsc_vid') and 'm16t_' in p:
                   print('DETAIL',p,[(k,v.hex()[:88]) for k,(off,v) in t.items() if k in ['cooling-device','goodix,firmware-namea','panel','mi,panel-on-dimming-delay','qcom,dsi-supported-dfps-list']])
+          def cells(*v):return struct.pack('>'+str(len(v))+'I',*v)
           check(f,8)
           off=check(f,8)['interrupts'][0]+4
           f=edit79(f[:off]+cells(2)+f[off+4:])
+          merge(Path('ukee.bin').read_bytes(),f,2)
           print('OVERLAY',len(f),sha(f),sha(cells(0xd7b7ab1e,len(f)+64,32,32,1,32,2048,0,len(f),64,0,0,0,0,0,0)+f))
           PY
