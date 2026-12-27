@@ -13,17 +13,30 @@ jobs:
           set -eu
           curl -fsSL --retry 4 https://github.com/$GITHUB_REPOSITORY/releases/download/marble-6.6.165-81-skyward/Marble-6.6.165-81-Skyward.zip -o base.zip
           echo 'a8fa4810577b39a794872c20f0f92bfa0a3c6455a785fbb919cca983d9cb0fbf  base.zip' | sha256sum -c -
+          which lz4 || sudo apt-get install -y lz4
           python3 - <<'PY'
-          import zipfile,io,re
-          def check(z):
-           for n in z.namelist():
-            if n.endswith('components.zip'):
-             check(zipfile.ZipFile(io.BytesIO(z.read(n))))
-             continue
-            if '6.6.165' in n: print('NAME',n)
-            b=z.read(n)
-            if b'6.6.165' in b:
-             a=list(re.finditer(b'6[.]6[.]165',b))
-             print('BIND',n,len(a),[b[max(0,m.start()-37):m.end()+45] for m in a[:3]])
-          check(zipfile.ZipFile('base.zip'))
+          import zipfile,io,struct,re,subprocess,hashlib
+          z=zipfile.ZipFile("base.zip")
+          b=z.read("recovery/skyward-v4")
+          r=subprocess.check_output(['lz4','-dc'],input=b[4096:4096+struct.unpack_from('<I',b,12)[0]])
+          mods={}
+          for v in ['nova','rootless']:
+           c=zipfile.ZipFile(io.BytesIO(z.read('payload/'+v+'/components.zip')))
+           for n in c.namelist():
+            if not n.startswith('files/'):continue
+            x=c.read(n)
+            m=re.search(rb'\x00name=([a-zA-Z0-9_]+)\x00',x)
+            if x.startswith(b'\x7fELF') and m:mods.setdefault(m[1],[]).append((len(x),hashlib.sha256(x).hexdigest()[:9]))
+          i=0
+          while r[i:i+6]==b'070701':
+           h=[int(r[i+j:i+j+8],16) for j in range(6,110,8)]
+           n=r[i+110:i+109+h[11]].decode()
+           i=(i+110+h[11]+3)&~3
+           x=r[i:i+h[6]]
+           i=(i+h[6]+3)&~3
+           if n.endswith('.ko') and '5.10' not in n:
+            m=re.search(rb'\x00name=([a-zA-Z0-9_]+)\x00',x)
+            name=m[1] if m else n.split('/')[-1][:-3].replace('-','_').encode()
+            print('KO',n,len(x),re.findall(rb'vermagic=([^\x00 ]+)',x)[:1],mods.get(name),x[-28:])
+           if 'modules.' in n and '5.10' not in n: print('INDEX',n,len(x))
           PY
