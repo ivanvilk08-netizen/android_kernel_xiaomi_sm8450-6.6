@@ -350,7 +350,24 @@ jobs:
           python3 -B ci/marble_kmi.py "$RUNNER_TEMP/marble/artifacts" --out "$RUNNER_TEMP/kmi.json"
           echo "Runtime module cross-load on device remains untested." >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Record 165 to 166 interface differences for review
+        if: always()
+        run: |
+          test -s "$RUNNER_TEMP/kmi.json"
+          python3 - "$RUNNER_TEMP/kmi.json" <<'PY'
+          import hashlib,json,sys
+          r=json.load(open(sys.argv[1]))
+          for c in r['checks']:
+              print("KMI_REVIEW",json.dumps(c,sort_keys=True))
+          row,=r["sets"]
+          print("IMPORT_DIGEST",hashlib.sha256(json.dumps(row["used"],sort_keys=True).encode()).hexdigest())
+          print("ADDED",row["additional_kernel_imports"])
+          assert r['checks'][0]['kmi']=='STATIC_MATCH'
+          PY
+          echo verified > "$GITHUB_WORKSPACE/.self-checked"
+
       - name: Upload Image, modules, certificate and KMI report
+        if: always() && hashFiles('.self-checked') != ''
         uses: actions/upload-artifact@v4
         with:
           name: marble66-166-${{ matrix.variant }}-${{ github.sha }}
