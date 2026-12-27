@@ -1,9 +1,9 @@
-name: Marble 77 power and latency kernel build
+name: Marble 78 video and memory kernel build
 # Source overlays are verified using Git blob SHA-1 (header + bytes).
 
 on:
   push:
-    branches: [work/marble77]
+    branches: [work/marble78]
     paths:
       - ".github/marble74-src/**"
       - ".github/marble73-src/**"
@@ -206,6 +206,20 @@ jobs:
           git apply "$scripts/fix77.patch"
           python3 "$scripts/test77.py"
           python3 "$scripts/test76.py"
+          python3 "$scripts/../marble74-src/test.py"
+          git -C src diff --check
+          git -C modules diff --check
+
+      - name: Validate mixed video streams, ZRAM and panel idle state
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          scripts="$GITHUB_WORKSPACE/.github/scripts"
+          git apply --check "$scripts/fix78.patch"
+          git apply "$scripts/fix78.patch"
+          python3 "$scripts/test78.py"
+          python3 "$scripts/regress77.py"
+          python3 "$scripts/test77.py"
           python3 "$scripts/../marble74-src/test.py"
           git -C src diff --check
           git -C modules diff --check
