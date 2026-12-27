@@ -1,4 +1,4 @@
-name: Marble 84 installer rehearsal with prior inputs
+name: Marble 84 installer size rehearsal with prior inputs
 on:
   push:
     branches: [work/marble84]
