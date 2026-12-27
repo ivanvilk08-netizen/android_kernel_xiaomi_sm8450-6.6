@@ -15,6 +15,12 @@ jobs:
           ref: c72ebbe810d4acf485954bddc274bd88a1bfb2ed
           fetch-depth: 9
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: AMD178B/Marble-6.6-Porting
+          ref: 6f8cff6878d021a70ec225a44e0b7a9099f859c5
+          path: amd
+          persist-credentials: false
       - run: |
           set -euo pipefail
           git log --oneline -8
@@ -25,3 +31,8 @@ jobs:
           git diff --shortstat FETCH_HEAD HEAD~6
           git diff --name-status FETCH_HEAD HEAD~6 | grep -E 'walt|haptic|mtdoops|rt.c|arch/arm64/configs' | head -40 || :
           git diff --stat HEAD~6 HEAD
+          git read-tree HEAD~7
+          git apply --cached amd/patches/kernel/stable-6.6.165.patch
+          git write-tree
+          git diff --cached --stat HEAD~6 | tail -35
+          git diff --cached -R HEAD~6 | head -90 || :
