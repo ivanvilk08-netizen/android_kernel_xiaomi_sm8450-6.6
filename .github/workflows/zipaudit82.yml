@@ -1,0 +1,29 @@
+name: Check version bindings
+on:
+  push:
+    branches: [work/marble82]
+    paths: [.github/workflows/zipaudit82.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          set -eu
+          curl -fsSL --retry 4 https://github.com/$GITHUB_REPOSITORY/releases/download/marble-6.6.165-81-skyward/Marble-6.6.165-81-Skyward.zip -o base.zip
+          echo 'a8fa4810577b39a794872c20f0f92bfa0a3c6455a785fbb919cca983d9cb0fbf  base.zip' | sha256sum -c -
+          python3 - <<'PY'
+          import zipfile,io,re
+          def check(z):
+           for n in z.namelist():
+            if n.endswith('components.zip'):
+             check(zipfile.ZipFile(io.BytesIO(z.read(n))))
+             continue
+            if '6.6.165' in n: print('NAME',n)
+            b=z.read(n)
+            if b'6.6.165' in b:
+             a=list(re.finditer(b'6[.]6[.]165',b))
+             print('BIND',n,len(a),[b[max(0,m.start()-37):m.end()+45] for m in a[:3]])
+          check(zipfile.ZipFile('base.zip'))
+          PY
