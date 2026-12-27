@@ -35,14 +35,13 @@ jobs:
            i=(i+110+h[11]+3)&~3
            x=ram[i:i+h[6]]
            i=(i+h[6]+3)&~3
-           if n=='system/bin/recovery':
-            for key in [b'/mnt/usb',b'/sys/class/block',b'/dev/block/',b'usb-storage',b'usb_storage',b'vfat',b'exfat',b'usb_host',b'usb_role',b'/sys/bus/usb',b'/sys/class/typec',b'otg_enable',b'/sys/block']:
-             for m in list(re.finditer(key,x))[:3]:
-              print('KEY',key,re.sub(rb'[^ -~]',b' ',x[m.start()-76:m.end()+96]))
-           if n.startswith('skyward/') or 'storage' in n or 'uas.' in n: print('SK',n)
-          k=unpack(z.read('kernels/nova'))
-          print("kernel",k[:24],len(k))
-          if b'IKCFG_ST' in k:
-           for l in zlib.decompress(k[k.index(b'IKCFG_ST')+8:],31).decode().splitlines():
-            if re.search('USB_(STORAGE|XHCI|DWC3|OTG|UAS|ROLE|HID)|TYPEC|EXFAT|VFAT|SCSI_DISK|BLK_DEV_SD|NLS_UTF8|SCSI_MOD|NLS_CODEPAGE_437|NLS_ISO8859_1',l):print('K',l)
+           if n in ['skyward/device.toml','skyward/marble-510.toml']:print('TOML',n,x.decode())
+           if n in ['skyward/system-init','system/bin/recovery','system/bin/skyward-tools']:
+            for key in [b'otg',b'/sys/class/power_supply',b'usb_role',b'usb/role',b'typec/',b'extcon',b'usb host',b'USB host',b'usb-host',b'OTG mode',b'usb_otg']:
+             for m in list(re.finditer(key,x))[:3]:print('R',n,key,re.sub(rb'[^ -~]',b' ',x[m.start()-80:m.end()+90]))
           PY
+          unzip -p base.zip recovery/skyward-v4 > test.img
+          truncate -s $((100663296-64)) test.img
+          unzip -p base.zip recovery/skyward-avb-footer >>test.img
+          unzip -p base.zip stage/avbtool.py >avbtool.py
+          python3 avbtool.py info_image --image test.img
