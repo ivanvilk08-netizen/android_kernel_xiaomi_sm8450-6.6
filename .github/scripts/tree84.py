@@ -97,9 +97,9 @@ def prior(data,edge):
  struct.pack_into('>I',header,32,len(f))
  return bytes(header)+f
 # EvoX cnb-6.6. Source and tools pinned by the package workflow.
-base_hash='ad8b89b20d84306cf24ec235962e2751fa644a5e052dd2b108d047565645b0f4'
+base_hash='b0330ad224a29a4beacf3ab7dce92660b9743e4e46df014c3cd2f7b7dd299d9a'
 overlay_hash='3fd5f56c8977611a6dac2d66a270423fb00660557576211c52f032b756dfe7ed'
-freq=(547000,768000,1555000,1708000,2092000,2736000,3196000)
+freq=(2092000,)
 def convert(data,edge):
  assert edge and sha(data)==original[word(data,24)]
  f=Path('../../marble-sm7475-pm8008-overlay.bin').read_bytes()
@@ -138,7 +138,7 @@ def merge(base,overlay,irq):
    assert num(t[path]['cooling-device'][1])==(ident,lo,hi)
  for i,mhz in enumerate([580,515,439,364,324,285,220]):
   assert num(t[gpu+f'/qcom,gpu-pwrlevels/qcom,gpu-pwrlevel@{i}']['qcom,gpu-freq'][1])==(mhz*1000000,)
- print('Marble 84: verified both battery maps and seven DDR frequencies')
+ print('Marble 84: verified both battery maps and Cape DDR limit')
  lookup={num(n['phandle'][1])[0]:n for n in t.values() if 'phandle' in n}
  assert v['status'][1] in (b'ok\0',b'okay\0')
  assert num(v['interrupt-parent'][1])[0]==num(v['goodix,irq-gpio'][1])[0]
