@@ -96,43 +96,24 @@ def prior(data,edge):
  struct.pack_into('>I',header,4,len(f)+64)
  struct.pack_into('>I',header,32,len(f))
  return bytes(header)+f
-# Evolution-X-Devices/kernel_xiaomi_sm8450-devicetrees df72d9ecda1764dfdacd84ef5049da31447ef248
-# Preserve the existing first two battery protection thresholds on HyperOS.
+# EvoX cnb-6.6. Source and tools pinned by the package workflow.
+base_hash='ad8b89b20d84306cf24ec235962e2751fa644a5e052dd2b108d047565645b0f4'
+overlay_hash='3fd5f56c8977611a6dac2d66a270423fb00660557576211c52f032b756dfe7ed'
 freq=(547000,768000,1555000,1708000,2092000,2736000,3196000)
-def cells(*n):return struct.pack('>'+str(len(n))+'I',*n)
-def pad(s):return s+b'\0'*(-len(s)%4)
-def thermal(f,reverse=False):
- h=list(num(f[:40]))
- names=b'target-path\0qcom,freq-table\0'
- path=b'/soc/qcom,ddr-cdev\0'
- k=h[8]-(len(names) if reverse else 0)
- block=(cells(1)+pad(b'fragment@184\0')+cells(3,len(path),k)+pad(path)+
-        cells(1)+pad(b'__overlay__\0')+cells(3,4*len(freq),k+12)+cells(*freq)+cells(2,2))
- end=h[2]+h[9]-8
- tail=h[3]+h[8]
- assert f[end:end+8]==cells(2,9) and end+8<=h[3]
- if reverse:
-  assert f[end-len(block):end]==block and f[tail-len(names):tail]==names
-  out=f[:end-len(block)]+f[end:tail-len(names)]+f[tail:]
- else:
-  assert '/fragment@184' not in props(f)
-  out=f[:end]+block+f[end:tail]+names+f[tail:]
- sign=-1 if reverse else 1
- h[1]=len(out);h[3]+=sign*len(block);h[8]+=sign*len(names);h[9]+=sign*len(block)
- out=bytearray(cells(*h)+out[40:])
- for ch,gpu in [('b','vbat'),('c','vph')]:
-  key=f'/fragment@43/__overlay__/pm8350{ch}-bcl-lvl2/cooling-maps/{gpu}_gpu2'
-  off,v=props(out)[key]['cooling-device']
-  old,new=cells(3,3),cells(4,0xffffffff)
-  if reverse:old,new=new,old
-  assert v==cells(0xffffffff)+old
-  out[off+4:off+12]=new
- return bytes(out)
 def convert(data,edge):
- raw=prior(data,edge)
- f=thermal(raw[64:])
- assert thermal(f,True)==raw[64:]
- return raw[:4]+cells(64+len(f))+raw[8:32]+cells(len(f))+raw[36:64]+f
+ assert edge and sha(data)==original[word(data,24)]
+ f=Path('../../marble-sm7475-pm8008-overlay.bin').read_bytes()
+ assert sha(f)==overlay_hash
+ t=props(f)['']
+ assert num(t['xiaomi,miboard-id'][1])==(15,0) and num(t['qcom,msm-id'][1])==(591,65536)
+ assert num(t['qcom,board-id'][1])==(65544,0)
+ off=check(f,8)['interrupts'][0]+4
+ f=edit79(f[:off]+struct.pack('>I',2)+f[off+4:])
+ check(f,2)
+ h=bytearray(data[:64])
+ struct.pack_into('>I',h,4,len(f)+64)
+ struct.pack_into('>I',h,32,len(f))
+ return bytes(h)+f
 def merge(base,overlay,irq):
  off=0;matches=[]
  while off<len(base):
@@ -152,7 +133,7 @@ def merge(base,overlay,irq):
  gpu='/soc/qcom,kgsl-3d0@3d00000'
  ident=num(t[gpu]['phandle'][1])[0]
  for ch,rail in [('b','vbat'),('c','vph')]:
-  for i,(lo,hi) in enumerate([(2,2),(4,4),(4,0xffffffff)]):
+  for i,(lo,hi) in enumerate([(1,1),(2,2),(4,0xffffffff)]):
    path=f'/soc/thermal-zones/pm8350{ch}-bcl-lvl{i}/cooling-maps/{rail}_gpu{i}'
    assert num(t[path]['cooling-device'][1])==(ident,lo,hi)
  for i,mhz in enumerate([580,515,439,364,324,285,220]):
@@ -173,7 +154,7 @@ def merge(base,overlay,irq):
    assert cache79 not in panel
    continue
   assert native or panel['qcom,mdss-dsi-panel-name'][1].startswith(b'xiaomi 36 02 0a ')
-  assert num(panel['qcom,dsi-supported-dfps-list'][1])==((60,120,90,30) if native else (60,120,90))
+  assert num(panel['qcom,dsi-supported-dfps-list'][1])==(60,120,90,30)
   if native:assert panel[cache79][1]==b'' and num(panel['mi,doze-cmd-fps'][1])==(30,)
  print('Verified SM7475 merged DT',sha(selected),irq,panels)
 def encode(o):return (json.dumps(o,sort_keys=True,indent=2)+'\n').encode()
@@ -181,6 +162,8 @@ def run(path,mode):
  edge=mode=='Edge'
  assert mode in ('Edge','Legacy')
  changes={}
+ base=Path('../../ukee.bin').read_bytes()
+ assert sha(base)==base_hash
  with zipfile.ZipFile(path) as z:
   config=json.loads(z.read('profile.json'))
   for pref in ['profiles/hypert-os406-marble/','profiles/os2-215-marble/','']:
@@ -196,15 +179,15 @@ def run(path,mode):
     prof['marble72_dtbo']=sha(raw)
     prof['marble78_dtbo']=sha(edge78(raw,True))
     changes[pref+'profile.json']=encode(prof)
-    bases=[z.read(pref+'dtb')]
+    assert prof['trees']['dtb']==sha(z.read(pref+'dtb'))
+    prof['prior_dtb']=prof['trees']['dtb']
+    prof['trees']['dtb']=base_hash
+    changes[pref+'dtb']=base
+    changes[pref+'profile.json']=encode(prof)
    else:
     entry=config['universal_dtbo']
     entry.update(payload_sha256=sha(new),fingerprint=sha(new[40:64]+hashlib.sha256(new[64:]).digest()))
-    bases=[]
-    for variant in ('rootless','nova'):
-     with zipfile.ZipFile(io.BytesIO(z.read('payload/'+variant+'/components.zip'))) as c:
-      bases.append(c.read(json.loads(c.read('recipe.json'))['vendor_boot']['dtb']))
-   for base in bases:merge(base,new[64:],2 if edge else 8)
+   merge(base,new[64:],2 if edge else 8)
   config['goodix_irq_variant']=mode
   changes['profile.json']=encode(config)
   stage=z.read('stage/stage.py').decode()
@@ -212,6 +195,22 @@ def run(path,mode):
   assert stage.count(anchor)==1
   stage=stage.replace(anchor,anchor+'\n        (259207, profile["marble83_dtbo"]),\n        (259177, profile["marble72_dtbo"]),\n        (259177, profile["marble78_dtbo"]),')
   stage=stage.replace('using embedded known-good universal DTBO.',f'using Marble 84 {mode} DTBO.').replace('published known-good','validated')
+  anchor='        profile["vendor_boot_dtb_sha256"],'
+  assert stage.count(anchor)==1
+  stage=stage.replace(anchor,anchor+'\n        profile["prior_dtb"],')
+  start=stage.index('def select_vendor_dtb(')
+  end=stage.index('def prepare_dtbo_payload(',start)
+  stage=stage[:start]+'''def select_vendor_dtb(archive, prefix, overwrite, payload, input_dtb):
+    if overwrite and hashlib.sha256(vendor_parts(payload)[2]).hexdigest() != input_dtb:
+        raise ValueError("Installed vendor_boot DTB changed after detection")
+    tree = archive.read((prefix or "profiles/hypert-os406-marble/") + "dtb")
+    if hashlib.sha256(tree).hexdigest() != "@BASE@":
+        raise ValueError("Marble EvoX DTB mismatch")
+    print("Marble 84: paired EvoX SM7475 DTB and DTBO", flush=True)
+    return tree
+
+
+'''.replace('@BASE@',base_hash)+stage[end:]
   compile(stage,'stage.py','exec')
   changes['stage/stage.py']=stage.encode()
   temp=path.with_suffix('.partial')
