@@ -2,7 +2,7 @@ name: Marble 79 packaging rehearsal using 78 kernels
 on:
   push:
     branches: [work/marble79]
-    paths: ['.github/scripts/prepare_marble79.py', '.github/workflows/dry79.yml']
+    paths: ['.github/workflows/dry79.yml']
 permissions:
   contents: read
   actions: read
