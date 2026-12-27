@@ -89,23 +89,55 @@ def modules(z,v):
  return out
 def refresh(r,mods,verify):
  changes={}
+ extras={}
+ ino=max(int(r[p+6:p+14],16) for n,p,a,b,e in records(r))+1
  for d,count in dirs.items():
   group={n[len(d):]:r[a:b] for n,p,a,b,e in records(r) if n.startswith(d)}
   names={ident(x):name for name,x in group.items() if name.endswith('.ko')}
-  assert len(names)==count,(d,len(names))
-  dep=group['modules.dep'].decode().splitlines()
-  listed={l.split(':')[0]:l.split(':')[1].split() for l in dep}
-  for k,n in names.items():
+  assert len(names)==sum(n.endswith('.ko') for n in group)
+  assert len(names)>=count if verify else len(names)==count
+  order=[l.split(':')[0] for l in group['modules.dep'].decode().splitlines()]
+  assert set(order)==set(names.values())
+  direct={}
+  for k in (pending:=list(names)):
    x=mods[k]
    needed=re.search(rb'\x00depends=([^\x00]*)\x00',x)
    assert needed,k
-   for req in needed[1].decode().replace('-','_').split(','):
-    if req:assert req in names and names[req] in listed[n],(d,k,req,listed.get(n))
-   if verify: assert group[n]==x,(d,n)
-   changes[d+n]=x
+   direct[k]=[v for v in needed[1].decode().replace('-','_').split(',') if v]
+   for req in direct[k]:
+    if req not in names:
+     assert not verify and req in mods and req+'.ko' not in group,(d,k,req)
+     names[req]=req+'.ko'
+     pending.append(req)
+     order.append(names[req])
+     extras[d+names[req]]=d+order[0]
+     print('Include prerequisite',d,k,req)
+   if verify: assert group[names[k]]==x,(d,k)
+   changes[d+names[k]]=x
+  def deps(k,chain=()):
+   assert k not in chain,chain
+   seen=[]
+   for child in direct[k]:
+    for v in [child]+deps(child,chain+(k,)):
+     if v in seen:seen.remove(v)
+     seen.append(v)
+   return seen
+  byname={v:k for k,v in names.items()}
+  dep=''.join(n+': '+' '.join(names[i] for i in deps(byname[n]))+'\n' for n in order).encode()
+  if verify:assert dep==group['modules.dep']
+  changes[d+'modules.dep']=dep
  if verify:return
  out=bytearray()
  for n,p,a,b,e in records(r):
+  for extra,template in extras.items():
+   if n!=template:continue
+   x=changes.pop(extra)
+   name=extra.encode()+b'\0'
+   out.extend(b'070701'+('%08x'%ino).encode()+r[p+14:p+54]+('%08x'%len(x)).encode()+r[p+62:p+94]+('%08x'%len(name)).encode()+b'00000000'+name)
+   ino+=1
+   out.extend(b'\0'*(-len(out)%4))
+   out.extend(x)
+   out.extend(b'\0'*(-len(x)%4))
   if n in changes:
    x=changes.pop(n)
    out.extend(r[p:p+54]+('%08x'%len(x)).encode()+r[p+62:a])
