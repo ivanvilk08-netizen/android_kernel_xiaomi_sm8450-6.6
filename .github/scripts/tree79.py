@@ -122,6 +122,10 @@ def merge(base,overlay,irq):
   panel=lookup[k]
   native=panel['qcom,mdss-dsi-panel-name'][1].startswith(b'xiaomi 36 0d 0b ')
   assert (cache79 in panel)==native
+  if panel['qcom,mdss-dsi-panel-name'][1].startswith(b'r66451 '):
+   assert cache79 not in panel
+   continue
+  assert native or panel['qcom,mdss-dsi-panel-name'][1].startswith(b'xiaomi 36 02 0a ')
   assert num(panel['qcom,dsi-supported-dfps-list'][1])==((60,120,90,30) if native else (60,120,90))
   if native:assert panel[cache79][1]==b'' and num(panel['mi,doze-cmd-fps'][1])==(30,)
  print('Verified SM7475 merged DT',sha(selected),irq,panels)
