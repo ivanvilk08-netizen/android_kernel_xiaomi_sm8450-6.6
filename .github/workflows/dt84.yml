@@ -1,0 +1,53 @@
+name: Check EvoX Marble DT pair
+on:
+  push:
+    branches: [work/marble84]
+    paths: [.github/workflows/dt84.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Evolution-X-Devices/kernel_xiaomi_sm8450-devicetrees
+          ref: df72d9ecda1764dfdacd84ef5049da31447ef248
+          path: evo-dts
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Evolution-X-Devices/kernel_xiaomi_sm8450
+          ref: 964348b15c07c1619c63179d498f146d6d443429
+          path: evo-headers
+          sparse-checkout: |
+            include/dt-bindings
+            scripts/dtc/include-prefixes
+          persist-credentials: false
+      - name: Compile EvoX Ukee base and Marble PM8008 overlay
+        working-directory: .
+        run: |
+          set -euo pipefail
+          command -v dtc || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
+          ls evo-dts/qcom | grep -E 'camera|audio|display|dt-bindings'
+          for part in ukee marble-sm7475-pm8008-overlay; do
+            cpp -nostdinc -I evo-dts -I evo-dts/qcom -I evo-headers/include -I evo-headers/scripts/dtc/include-prefixes -undef -D__DTS__ -x assembler-with-cpp "evo-dts/qcom/$part.dts" > "$part.pre"
+            dtc -q -@ -I dts -O dtb -o "$part.bin" "$part.pre"
+          done
+          fdtoverlay -i ukee.bin -o merged.bin marble-sm7475-pm8008-overlay.bin
+          sha256sum *.bin
+          python3 - <<'PY'
+          import sys
+          sys.path.insert(0,'.github/scripts')
+          from tree84 import *
+          for name in ['ukee','marble-sm7475-pm8008-overlay','merged']:
+              b=Path(name+'.bin').read_bytes()
+              print('BLOB',name,len(b))
+              for p,t in props(b).items():
+                  if 'goodix,irq-gpio' in t or 'qcom,mdss-dsi-panel-name' in t and b'xiaomi 36' in t['qcom,mdss-dsi-panel-name'][1]:
+                      print('NODE',p,[(k,v.hex()[:74]) for k,(off,v) in t.items() if k in ['interrupts','goodix,irq-flags','goodix,irq-gpio','qcom,mdss-dsi-panel-name','mi,doze-cmd-fps','status']])
+          PY
