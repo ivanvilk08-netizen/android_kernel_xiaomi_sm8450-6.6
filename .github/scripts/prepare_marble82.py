@@ -28,8 +28,13 @@ if sys.argv[1]=="inputs":
     # Exact audit of both variants against the previous 3427 imports and
     # the single added ZRAM stack BIO cleanup, including CRC and export class.
     edit("inputs.py","assert len(row['used']) == 3427", """used = dict(row['used'])
-    assert len(used) == 3428 and sha(json.dumps(used,sort_keys=True).encode()) == '15196b25fcfe7a5a13e244982d0b9dd542623836b0e6561fcda3bc0a2b42b462'
+    assert len(used) == 3428 and sha(json.dumps(used,sort_keys=True).encode()) == '73c02086b382397ffdf0671e8e211edab8a4f989d122d59ed2284b0dc1c47dcb'
     print('Marble 82 ZRAM cleanup import',used.pop('bio_uninit'))
+    # Reconstruct the prior release contract as a second check.
+    for line in Path('../scripts/kmi166.tsv').read_text().splitlines():
+        name,before,after,*kind=line.split()
+        assert used[name]==[after,*kind]
+        used[name]=[before,*kind]
     assert sha(json.dumps(used,sort_keys=True).encode()) == 'e18b8d9e29a57f561aef1ddce0d5f11d38af1668d59cb614c703d0d558098d04'
     assert len(used) == 3427""")
     edit("verify.py","51582236980",os.environ["BUILD_ID"])
