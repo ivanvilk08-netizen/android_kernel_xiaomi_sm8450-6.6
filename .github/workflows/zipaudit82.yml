@@ -34,9 +34,6 @@ jobs:
            i=(i+110+h[11]+3)&~3
            x=r[i:i+h[6]]
            i=(i+h[6]+3)&~3
-           if n.endswith('.ko') and '5.10' not in n:
-            m=re.search(rb'\x00name=([a-zA-Z0-9_]+)\x00',x)
-            name=m[1] if m else n.split('/')[-1][:-3].replace('-','_').encode()
-            print('KO',n,len(x),re.findall(rb'vermagic=([^\x00 ]+)',x)[:1],mods.get(name),x[-28:])
-           if 'modules.' in n and '5.10' not in n: print('INDEX',n,len(x))
+           if n.startswith('lib/') and '5.10' not in n and 'modules.' in n: print('INDEX',n,len(x),x[:290])
+           if n.startswith('lib/') and '5.10' not in n and n.endswith('.ko') and h[4]!=1: print('HARDLINK',n,h[4])
           PY
