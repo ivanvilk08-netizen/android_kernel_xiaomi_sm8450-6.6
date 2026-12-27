@@ -97,7 +97,10 @@ def check(z,tmp):
  image=tmp/'recovery.img';image.write_bytes(complete(b,f))
  run(sys.executable,tmp/'avbtool.py','verify_image','--image',image)
  for variant in ['nova','rootless']:
-  k=unpack(z.read('kernels/'+variant))
+  k=z.read('kernels/'+variant)
+  if k.startswith(b'\x1f\x8b'):k=zlib.decompress(k,31)
+  elif k[:4] in (b'\x02\x21\x4c\x18',b'\x04\x22\x4d\x18'):k=run('lz4','-dc',data=k)
+  assert k[56:60]==b'ARM\x64',k[:8]
   conf=zlib.decompress(k[k.index(b'IKCFG_ST')+8:],31).decode().splitlines()
   for opt in ['USB_STORAGE','USB_UAS','USB_XHCI_PLATFORM','USB_DWC3_DUAL_ROLE','TYPEC_UCSI','USB_ROLE_SWITCH','VFAT_FS','EXFAT_FS','BLK_DEV_SD','NLS_UTF8']:
    assert 'CONFIG_'+opt+'=y' in conf,opt
