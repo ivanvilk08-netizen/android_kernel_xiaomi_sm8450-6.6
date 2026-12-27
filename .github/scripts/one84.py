@@ -14,7 +14,7 @@ def table(blob,page):
  return blob[:24]+struct.pack('>I',page)+blob[28:]
 runtime='''def marble_table(archive, prefix):
     raw = archive.read("hardware/marble.dtbo")
-    if len(raw) != 259207 or struct.unpack_from(">8I", raw) != (0xd7b7ab1e, len(raw), 32, 32, 1, 32, 2048, 0):
+    if len(raw) != @SIZE@ or struct.unpack_from(">8I", raw) != (0xd7b7ab1e, len(raw), 32, 32, 1, 32, 2048, 0):
         raise ValueError("Invalid Marble single-entry DTBO")
     if hashlib.sha256(raw).hexdigest() != "@DIGEST@":
         raise ValueError("Wrong Marble DTBO")
@@ -56,7 +56,7 @@ def compact(path):
   s=z.read('stage/stage.py').decode()
   start=s.index('def prepare_dtbo_payload(')
   end=s.index('def check_installed_rom(',start)
-  s=s[:start]+runtime.replace('@DIGEST@',sha(raw))+s[end:]
+  s=s[:start]+runtime.replace('@DIGEST@',sha(raw)).replace('@SIZE@',str(len(raw)))+s[end:]
   s=once(s,'target_dtbo = archive.read(prefix + "dtbo")','target_dtbo = marble_table(archive, prefix)')
   s=s.replace('Unknown ports use the universal overlay.', 'Use the shared Marble overlay.')
   compile(s,'stage.py','exec')
