@@ -42,6 +42,9 @@ jobs:
           extra=()
           while read -r dir; do extra+=(-I "$(dirname "$dir")" -I "$dir"); done < <(find evo-mods evo-dts evo-headers -type d \( -name dt-bindings -o -name bindings -o -name include \) | sort)
           find evo-mods evo-dts -name 'qcom,audio-ext-clk.h'
+          panel=evo-dts/qcom/display/display/marble-sde-display-mtp.dtsi
+          test "$(grep -c 'qcom,mdss-brightness-max-level = <4095>;' "$panel")" = 2
+          sed -i '/qcom,mdss-brightness-max-level = <4095>;/a\        mi,panel-on-dimming-delay = <120>;' "$panel"
           for part in ukee marble-sm7475-pm8008-overlay; do
             cpp -nostdinc "${extra[@]}" -I evo-dts -I evo-dts/qcom -I evo-headers/include -I evo-headers/scripts/dtc/include-prefixes -undef -D__DTS__ -x assembler-with-cpp "evo-dts/qcom/$part.dts" > "$part.pre"
             dtc -q -@ -I dts -O dtb -o "$part.bin" "$part.pre"
