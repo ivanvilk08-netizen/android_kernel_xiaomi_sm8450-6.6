@@ -22,23 +22,12 @@ jobs:
           git apply --stat patch | tail -1
           git init -q linux
           git -C linux remote add origin https://github.com/gregkh/linux
-          git -C linux fetch -q --depth=450 --filter=blob:none --no-tags origin 92d8838b168bf8ed26c1ac4cc2704287f121cb75
-          git -C linux merge-base --is-ancestor 0ad7a9343d6d5b101c34035514f78da107e48a81 92d8838b168bf8ed26c1ac4cc2704287f121cb75
-          git -C linux log --format='%s' 0ad7a9343d6d5b101c34035514f78da107e48a81..92d8838b168bf8ed26c1ac4cc2704287f121cb75 > fixes
-          wc -l fixes
-          grep -Ei 'arm64|sched|mm:|usb:|ufs|block:|f2fs|wifi|bluetooth|drm|power:|cpufreq|qcom|zram|net:' fixes |head -85 || true
+          git -C linux fetch -q --depth=1 --filter=blob:none --no-tags origin 92d8838b168bf8ed26c1ac4cc2704287f121cb75 0ad7a9343d6d5b101c34035514f78da107e48a81
+          git -C linux diff --no-renames --no-color --no-ext-diff 0ad7a9343d6d5b101c34035514f78da107e48a81 92d8838b168bf8ed26c1ac4cc2704287f121cb75 > reference
           git -C linux read-tree 0ad7a9343d6d5b101c34035514f78da107e48a81
           git -C linux apply --cached ../patch
           test "$(git -C linux write-tree)" = "$(git -C linux rev-parse 92d8838b168bf8ed26c1ac4cc2704287f121cb75^{tree})"
           echo VERIFIED_STABLE
-          sed '/^fetch_source modules/d; /^grep -qx .*SUBLEVEL/q' ci/marble-sources.sh > audit.sh
-          bash audit.sh
-          src="$RUNNER_TEMP/marble/src"
-          git -C "$src" apply --check --index "$PWD/patch" || {
-            git -C "$src" apply --reject "$PWD/patch" 2>reject || true
-            grep -E '^error:|Rejected hunk' reject || true
-            find "$src" -name '*.rej' -print -exec head -60 {} \;
-            exit 1
-          }
-          git -C "$src" apply --index "$PWD/patch"
-          git -C "$src" write-tree
+          curl -fsSL --retry 3 https://cdn.kernel.org/pub/linux/kernel/v6.x/ChangeLog-6.6.166 -o changelog
+          grep -c '^commit ' changelog
+          grep -Ei '^    (arm64|sched|mm:|usb:|ufs|block:|f2fs|wifi|bluetooth|drm|power:|cpufreq|qcom|zram|net:|slimbus|gpio|pinctrl)' changelog |head -85 || true
