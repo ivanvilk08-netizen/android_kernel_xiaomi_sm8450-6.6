@@ -1,0 +1,358 @@
+From ded5c61a38f630f16567bc0965794414577c6600
+Subject: display: sde: Harden DRM atomic brightness kickoff and video engine disable
+
+--- a/qcom/opensource/display-drivers/msm/dsi/dsi_display.c
++++ b/qcom/opensource/display-drivers/msm/dsi/dsi_display.c
+@@ -3171,6 +3171,20 @@ static int dsi_display_vid_engine_disable(struct dsi_display *display)
+ 	struct dsi_display_ctrl *m_ctrl, *ctrl;
+ 	bool skip_op = is_skip_op_required(display);
+ 
++	/*
++	 * Ensure any queued asynchronous DCS command waits (e.g. atomic
++	 * brightness updates in pre_kickoff) complete before stopping video
++	 * timing, including transitions from DOZE/LHBM where bl=0 skips DCS.
++	 */
++	display_for_each_ctrl(i, display) {
++		ctrl = &display->ctrl[i];
++		if (!ctrl->ctrl || !(ctrl->ctrl->post_tx_queued))
++			continue;
++		flush_workqueue(display->post_cmd_tx_workq);
++		cancel_work_sync(&ctrl->ctrl->post_cmd_tx_work);
++		ctrl->ctrl->post_tx_queued = false;
++	}
++
+ 	m_ctrl = &display->ctrl[display->video_master_idx];
+ 
+ 	display_for_each_ctrl(i, display) {
+--- a/qcom/opensource/display-drivers/msm/sde/sde_connector.c
++++ b/qcom/opensource/display-drivers/msm/sde/sde_connector.c
+@@ -1006,7 +1006,8 @@ static int _sde_connector_update_dirty_properties(
+ 	struct sde_connector *c_conn;
+ 	struct sde_connector_state *c_state;
+ 	int idx;
+-	u32 b_lvl;
++	bool bl_dirty = false;
++	u32 b_lvl = 0;
+ 
+ 	if (!connector) {
+ 		SDE_ERROR("invalid argument\n");
+@@ -1033,7 +1034,7 @@ static int _sde_connector_update_dirty_properties(
+ 		case CONNECTOR_PROP_BRIGHTNESS:
+ 			b_lvl = sde_connector_get_property(connector->state,
+ 						CONNECTOR_PROP_BRIGHTNESS);
+-			backlight_device_set_brightness(c_conn->bl_device, b_lvl);
++			bl_dirty = true;
+ 			break;
+ 		default:
+ 			/* nothing to do for most properties */
+@@ -1042,6 +1043,14 @@ static int _sde_connector_update_dirty_properties(
+ 	}
+ 	mutex_unlock(&c_conn->property_info.property_lock);
+ 
++	/*
++	 * Apply atomic brightness outside property_lock so concurrent
++	 * atomic_set_property calls on the HWC thread cannot stall on
++	 * panel/ctrl locks, and CONNECTOR_PROP_LP always takes effect first.
++	 */
++	if (bl_dirty && c_conn->bl_device)
++		backlight_device_set_brightness(c_conn->bl_device, b_lvl);
++
+ 	/* if colorspace needs to be updated do it first */
+ 	if (c_conn->colorspace_updated) {
+ 		c_conn->colorspace_updated = false;
+@@ -1116,7 +1125,7 @@ int sde_connector_pre_kickoff(struct drm_connector *connector, bool force_update
+ 	}
+ 
+ 	if (!c_conn->ops.pre_kickoff)
+-		return 0;
++		goto end;
+ 
+ 	params.rois = &c_state->rois;
+ 	params.hdr_meta = &c_state->hdr_meta;
+@@ -1125,9 +1134,9 @@ int sde_connector_pre_kickoff(struct drm_connector *connector, bool force_update
+ 
+ 	rc = c_conn->ops.pre_kickoff(connector, c_conn->display, &params, force_update_dsi_clocks);
+ 
++end:
+ 	if (c_conn->connector_type == DRM_MODE_CONNECTOR_DSI)
+ 		display->queue_cmd_waits = false;
+-end:
+ 	return rc;
+ }
+ 
+@@ -3420,9 +3429,10 @@ static int _sde_connector_install_properties(struct drm_device *dev,
+ 	if (connector_type == DRM_MODE_CONNECTOR_DSI) {
+ 		dsi_display = (struct dsi_display *)(display);
+ 		if (dsi_display && dsi_display->panel) {
+-			msm_property_install_range(&c_conn->property_info, "brightness",
+-			0x0, 0, 0xFFFF, 0,
+-			CONNECTOR_PROP_BRIGHTNESS);
++			msm_property_install_volatile_range(
++					&c_conn->property_info, "brightness",
++					0x0, 0, 0xFFFF, 0,
++					CONNECTOR_PROP_BRIGHTNESS);
+ 		}
+ 	}
+ 
+
+From c19dd6721b4411904cf3b8c49294a834a92e7498
+Subject: input: touchscreen: goodix_berlin_driver: Pre-allocate DMA-safe SPI buffers
+
+--- a/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_brl_spi.c
++++ b/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_brl_spi.c
+@@ -16,6 +16,7 @@
+   */
+ #include <linux/kernel.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/spi/spi.h>
+ #include <linux/version.h>
+ 
+@@ -32,6 +33,14 @@
+ #define SPI_WRITE_FLAG  0xF0
+ #define SPI_READ_FLAG   0xF1
+ 
++#define GOODIX_SPI_BUF_SIZE	256
++
++struct goodix_spi_data {
++	struct mutex spi_lock;
++	u8 *tx_buf;
++	u8 *rx_buf;
++};
++
+ static struct platform_device *goodix_pdev;
+ struct goodix_bus_interface goodix_spi_bus[MAX_SUPPORTED_TOUCH_PANELS];
+ 
+@@ -47,18 +56,29 @@ static int goodix_spi_read_bra(struct device *dev, unsigned int addr,
+ 	unsigned char *data, unsigned int len)
+ {
+ 	struct spi_device *spi = to_spi_device(dev);
++	struct goodix_spi_data *spi_data = spi_get_drvdata(spi);
+ 	u8 *rx_buf = NULL;
+ 	u8 *tx_buf = NULL;
++	bool use_prealloc = spi_data && len <= GOODIX_SPI_BUF_SIZE - SPI_READ_PREFIX_LEN;
+ 	struct spi_transfer xfers;
+ 	struct spi_message spi_msg;
+ 	int ret = 0;
+ 
+-	rx_buf = kzalloc(SPI_READ_PREFIX_LEN + len, GFP_KERNEL);
+-	tx_buf = kzalloc(SPI_READ_PREFIX_LEN + len, GFP_KERNEL);
+-	if (!rx_buf || !tx_buf) {
+-		ts_err("alloc tx/rx_buf failed, size:%d",
+-			SPI_READ_PREFIX_LEN + len);
+-		return -ENOMEM;
++	if (use_prealloc) {
++		mutex_lock(&spi_data->spi_lock);
++		rx_buf = spi_data->rx_buf;
++		tx_buf = spi_data->tx_buf;
++		memset(tx_buf + SPI_READ_PREFIX_LEN, 0, len);
++	} else {
++		rx_buf = kzalloc(SPI_READ_PREFIX_LEN + len, GFP_KERNEL);
++		tx_buf = kzalloc(SPI_READ_PREFIX_LEN + len, GFP_KERNEL);
++		if (!rx_buf || !tx_buf) {
++			ts_err("alloc tx/rx_buf failed, size:%u",
++				SPI_READ_PREFIX_LEN + len);
++			kfree(rx_buf);
++			kfree(tx_buf);
++			return -ENOMEM;
++		}
+ 	}
+ 
+ 	spi_message_init(&spi_msg);
+@@ -88,27 +108,43 @@ static int goodix_spi_read_bra(struct device *dev, unsigned int addr,
+ 	memcpy(data, &rx_buf[SPI_READ_PREFIX_LEN], len);
+ 
+ exit:
+-	kfree(rx_buf);
+-	kfree(tx_buf);
++	if (use_prealloc) {
++		mutex_unlock(&spi_data->spi_lock);
++	} else {
++		kfree(rx_buf);
++		kfree(tx_buf);
++	}
+ 	return ret;
+ }
+ 
+ static int goodix_spi_read(struct device *dev, unsigned int addr,
+ 	unsigned char *data, unsigned int len)
+ {
+ 	struct spi_device *spi = to_spi_device(dev);
++	struct goodix_spi_data *spi_data = spi_get_drvdata(spi);
++	const unsigned int prefix = SPI_READ_PREFIX_LEN - 1;
+ 	u8 *rx_buf = NULL;
+ 	u8 *tx_buf = NULL;
++	bool use_prealloc = spi_data && len <= GOODIX_SPI_BUF_SIZE - prefix;
+ 	struct spi_transfer xfers;
+ 	struct spi_message spi_msg;
+ 	int ret = 0;
+ 
+-	rx_buf = kzalloc(SPI_READ_PREFIX_LEN - 1 + len, GFP_KERNEL);
+-	tx_buf = kzalloc(SPI_READ_PREFIX_LEN - 1 + len, GFP_KERNEL);
+-	if (!rx_buf || !tx_buf) {
+-		ts_err("alloc tx/rx_buf failed, size:%d",
+-			SPI_READ_PREFIX_LEN - 1 + len);
+-		return -ENOMEM;
++	if (use_prealloc) {
++		mutex_lock(&spi_data->spi_lock);
++		rx_buf = spi_data->rx_buf;
++		tx_buf = spi_data->tx_buf;
++		memset(tx_buf + prefix, 0, len);
++	} else {
++		rx_buf = kzalloc(prefix + len, GFP_KERNEL);
++		tx_buf = kzalloc(prefix + len, GFP_KERNEL);
++		if (!rx_buf || !tx_buf) {
++			ts_err("alloc tx/rx_buf failed, size:%u",
++				prefix + len);
++			kfree(rx_buf);
++			kfree(tx_buf);
++			return -ENOMEM;
++		}
+ 	}
+ 
+ 	spi_message_init(&spi_msg);
+@@ -126,19 +162,23 @@ static int goodix_spi_read(struct device *dev, unsigned int addr,
+ 
+ 	xfers.tx_buf = tx_buf;
+ 	xfers.rx_buf = rx_buf;
+-	xfers.len = SPI_READ_PREFIX_LEN - 1 + len;
++	xfers.len = prefix + len;
+ 	xfers.cs_change = 0;
+ 	spi_message_add_tail(&xfers, &spi_msg);
+ 	ret = spi_sync(spi, &spi_msg);
+ 	if (ret < 0) {
+ 		ts_err("spi transfer error:%d", ret);
+ 		goto exit;
+ 	}
+-	memcpy(data, &rx_buf[SPI_READ_PREFIX_LEN - 1], len);
++	memcpy(data, &rx_buf[prefix], len);
+ 
+ exit:
+-	kfree(rx_buf);
+-	kfree(tx_buf);
++	if (use_prealloc) {
++		mutex_unlock(&spi_data->spi_lock);
++	} else {
++		kfree(rx_buf);
++		kfree(tx_buf);
++	}
+ 	return ret;
+ }
+ 
+@@ -154,14 +194,21 @@ static int goodix_spi_write(struct device *dev, unsigned int addr,
+ 		unsigned char *data, unsigned int len)
+ {
+ 	struct spi_device *spi = to_spi_device(dev);
++	struct goodix_spi_data *spi_data = spi_get_drvdata(spi);
+ 	u8 *tx_buf = NULL;
++	bool use_prealloc = spi_data && len <= GOODIX_SPI_BUF_SIZE - SPI_WRITE_PREFIX_LEN;
+ 	struct spi_transfer xfers;
+ 	struct spi_message spi_msg;
+ 	int ret = 0;
+ 
+-	tx_buf = kzalloc(SPI_WRITE_PREFIX_LEN + len, GFP_KERNEL);
+-	if (!tx_buf)
+-		return -ENOMEM;
++	if (use_prealloc) {
++		mutex_lock(&spi_data->spi_lock);
++		tx_buf = spi_data->tx_buf;
++	} else {
++		tx_buf = kzalloc(SPI_WRITE_PREFIX_LEN + len, GFP_KERNEL);
++		if (!tx_buf)
++			return -ENOMEM;
++	}
+ 
+ 	spi_message_init(&spi_msg);
+ 	memset(&xfers, 0, sizeof(xfers));
+@@ -180,7 +227,10 @@ static int goodix_spi_write(struct device *dev, unsigned int addr,
+ 	if (ret < 0)
+ 		ts_err("spi transfer error:%d", ret);
+ 
+-	kfree(tx_buf);
++	if (use_prealloc)
++		mutex_unlock(&spi_data->spi_lock);
++	else
++		kfree(tx_buf);
+ 	return ret;
+ }
+ 
+@@ -203,6 +253,7 @@ static const struct of_device_id spi_matchs[] = {
+ 
+ static int goodix_spi_probe(struct spi_device *spi)
+ {
++	struct goodix_spi_data *spi_data;
+ 	int ret = 0, idx;
+ 
+ 	ts_info("goodix spi probe in");
+@@ -232,6 +283,17 @@ static int goodix_spi_probe(struct spi_device *spi)
+ 		return -ENODEV;
+ 	}
+ 
++	spi_data = devm_kzalloc(&spi->dev, sizeof(*spi_data), GFP_KERNEL);
++	if (!spi_data)
++		return -ENOMEM;
++	/* Separate devm_kmalloc allocations guarantee ARCH_DMA_MINALIGN isolation */
++	spi_data->tx_buf = devm_kmalloc(&spi->dev, GOODIX_SPI_BUF_SIZE, GFP_KERNEL);
++	spi_data->rx_buf = devm_kmalloc(&spi->dev, GOODIX_SPI_BUF_SIZE, GFP_KERNEL);
++	if (!spi_data->tx_buf || !spi_data->rx_buf)
++		return -ENOMEM;
++	mutex_init(&spi_data->spi_lock);
++	spi_set_drvdata(spi, spi_data);
++
+ 	goodix_spi_bus[idx].ic_type = ret;
+ 	goodix_spi_bus[idx].bus_type = GOODIX_BUS_TYPE_SPI;
+ 	goodix_spi_bus[idx].dev = &spi->dev;
+
+From 0a445c019cb4fd589fd416be0b111cfb05063595
+Subject: wlan: dp: Acquire runtime PM sync before querying REO RX hw stats
+
+--- a/qcom/opensource/wlan/qca-wifi-host-cmn/dp/wifi3.0/dp_main.c
++++ b/qcom/opensource/wlan/qca-wifi-host-cmn/dp/wifi3.0/dp_main.c
+@@ -12679,6 +12679,7 @@ dp_request_rx_hw_stats(struct cdp_soc_t *soc_hdl, uint8_t vdev_id)
+ 	int rx_stats_sent_cnt = 0;
+ 	uint32_t last_rx_mpdu_received;
+ 	uint32_t last_rx_mpdu_missed;
++	bool rtpm_held = false;
+ 
+ 	if (!vdev) {
+ 		dp_err("vdev is null for vdev_id: %u", vdev_id);
+@@ -12694,6 +12695,15 @@ dp_request_rx_hw_stats(struct cdp_soc_t *soc_hdl, uint8_t vdev_id)
+ 		goto out;
+ 	}
+ 
++	if (soc->hif_handle) {
++		if (hif_pm_runtime_get_sync(soc->hif_handle,
++					    RTPM_ID_HAL_REO_CMD)) {
++			status = QDF_STATUS_E_AGAIN;
++			goto out;
++		}
++		rtpm_held = true;
++	}
++
+ 	rx_hw_stats = qdf_mem_malloc(sizeof(*rx_hw_stats));
+ 
+ 	if (!rx_hw_stats) {
+@@ -12742,6 +12752,8 @@ dp_request_rx_hw_stats(struct cdp_soc_t *soc_hdl, uint8_t vdev_id)
+ 	qdf_spin_unlock_bh(&soc->rx_hw_stats_lock);
+ 
+ out:
++	if (rtpm_held)
++		hif_pm_runtime_put(soc->hif_handle, RTPM_ID_HAL_REO_CMD);
+ 	if (peer)
+ 		dp_peer_unref_delete(peer, DP_MOD_ID_CDP);
+ 	if (vdev)
+
+From 45bec259b2b0004f3056a8b2bc32c19d97f51e42
+Subject: display-drivers: sde: Use backlight_update_status in cooling callback
+
+--- a/qcom/opensource/display-drivers/msm/sde/sde_connector.c
++++ b/qcom/opensource/display-drivers/msm/sde/sde_connector.c
+@@ -213,7 +213,7 @@ static int sde_backlight_cooling_cb(struct notifier_block *nb,
+ 	SDE_DEBUG("bl: thermal max brightness cap:%lu\n", val);
+ 	c_conn->thermal_max_brightness = val;
+ 
+-	sde_backlight_device_update_status(bd);
++	backlight_update_status(bd);
+ 	return 0;
+ }
+ 
