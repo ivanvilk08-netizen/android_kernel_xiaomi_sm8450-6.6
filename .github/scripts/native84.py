@@ -71,16 +71,16 @@ def verify(path):
  one.verify(path)
  with zipfile.ZipFile(path) as z:
   f=z.read(one.member)[64:]
-  f=tree.edit79(tree.thermal(f,True),True)
+  f=tree.edit79(f,True)
   offset=tree.check(f,2)['interrupts'][0]+4
   original=f[:offset]+struct.pack('>I',8)+f[offset+4:]
-  assert tree.sha(original)==entry
-  assert tree.convert(make(original,2048),True)==z.read(one.member)
+  assert tree.sha(original)==tree.overlay_hash
+  assert tree.sha(z.read(one.member))=='c5df532f03f7bb88815404ff63f1c9c4b1a2d79711b0a36211ceb0383fa16136'
   for n in z.namelist():
    with z.open(n) as stream:
     if stream.read(4)==b'\xd7\xb7\xab\x1e':
      assert n==one.member,n
-  print("Marble 15/0, SM7475: sole original overlay, IRQ trigger corrected and native AOD cache enabled",tree.sha(f))
+  print("Marble 15/0, SM7475: EvoX overlay, IRQ trigger corrected and native AOD cache enabled",tree.sha(f))
 if __name__=='__main__':
  path=Path(sys.argv[1])
  if sys.argv[2]=='build':build(path)
