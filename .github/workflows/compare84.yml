@@ -1,0 +1,50 @@
+name: Compare EvoX and HyperOS 4 build inputs
+on:
+  push:
+    branches: [work/marble84]
+    paths: [.github/workflows/compare84.yml]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: AMD178B/Marble-6.6-Porting
+          ref: 6f8cff6878d021a70ec225a44e0b7a9099f859c5
+          path: amd
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          root="$PWD"
+          export GITHUB_WORKSPACE="$PWD/amd"
+          cd amd
+          sed '/^grep -qx .*SUBLEVEL/q' ci/marble-sources.sh > audit.sh
+          bash audit.sh
+          bash "$root/.github/scripts/stable82.sh"
+          cd "$RUNNER_TEMP/marble"
+          for spec in src:964348b15c07c1619c63179d498f146d6d443429:core modules:6d7431efb8a676710e42f44f5c23652be9308abc:modules; do
+            IFS=: read -r d rev k <<<"$spec"
+            r=kernel_xiaomi_sm8450
+            if [ "$d" = modules ]; then r="$r-modules"; fi
+            git -C "$d" fetch --no-tags --depth=1 "https://github.com/Evolution-X-Devices/$r" "$rev"
+            git -C "$d" diff --cached --shortstat FETCH_HEAD
+            git -C "$d" diff --cached --name-only FETCH_HEAD > "$k.list"
+            echo "CHANGED $k"
+            grep -vE '(drivers/kernelsu|KernelSU|^android/|^Documentation/|^tools/)' "$k.list" | sed -n '1,150p'
+            git -C "$d" reset --hard "$rev"
+          done
+          for p in "$GITHUB_WORKSPACE"/patches/{kernel/{ufs-resume,seccomp-detached-filter,marble-fp,marble-millet,icc-debugfs,marble-minet},thinlto/{kernel,mihw-memlat}}.patch "$root/patches/kernel/walt-input-qos.patch"; do
+            echo "CHECK $p"
+            git -C src apply --check --exclude='KernelSU/*' "$p" || :
+          done
+          for p in "$GITHUB_WORKSPACE"/patches/{drivers/0001-0002-group-e.mbox,thinlto/drivers.patch};do
+            echo "CHECK $p"
+            git -C modules apply --check "$p" || :
+          done
+          grep -nE 'CONFIG_|marble' src/arch/arm64/configs/vendor/xiaomi/marble.config || :
