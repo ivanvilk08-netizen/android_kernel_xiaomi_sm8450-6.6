@@ -29,6 +29,13 @@ if sys.argv[1]=="inputs":
     # Exact audit of both variants against the previous 3427 imports and
     # the single added ZRAM stack BIO cleanup, including CRC and export class.
     edit("inputs.py","assert len(row['used']) == 3427", """used = dict(row['used'])
+    assert len(used)==3432 and sha(json.dumps(used,sort_keys=True).encode())=='89525e94c30f743769efe4efcfd78f25a589441cc8e134f19ecf2c2bfa699a85'
+    for name in ('__rt_mutex_init','rt_mutex_lock','rt_mutex_unlock','rt_mutex_trylock'):
+        assert used.pop(name)[1]=='EXPORT_SYMBOL_GPL'
+    for line in Path('../scripts/evo84.tsv').read_text().splitlines():
+        name,before,after=line.split()
+        assert used[name][0]==after
+        used[name]=[before,*used[name][1:]]
     assert len(used) == 3428 and sha(json.dumps(used,sort_keys=True).encode()) == '73c02086b382397ffdf0671e8e211edab8a4f989d122d59ed2284b0dc1c47dcb'
     print('Marble 84 ZRAM cleanup import',used.pop('bio_uninit'))
     # Reconstruct the prior release contract as a second check.
