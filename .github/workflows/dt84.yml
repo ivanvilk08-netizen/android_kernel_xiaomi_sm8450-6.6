@@ -39,12 +39,9 @@ jobs:
         run: |
           set -euo pipefail
           command -v dtc || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
-          find . -name 'qcom_dma_heap_dt_constants.h' -o -name dt-bindings
-          ls -l evo-headers/include/dt-bindings/arm/msm/qcom_dma_heap_dt_constants.h
-          find evo-headers/include/dt-bindings -xtype l | head -15 || :
-          ls -l evo-headers/include/dt-bindings/arm/msm/ | grep dma
           extra=()
-          while read -r dir; do extra+=(-I "$(dirname "$dir")"); done < <(find evo-mods evo-dts evo-headers -type d -name dt-bindings)
+          while read -r dir; do extra+=(-I "$(dirname "$dir")" -I "$dir"); done < <(find evo-mods evo-dts evo-headers -type d \( -name dt-bindings -o -name bindings -o -name include \) | sort)
+          find evo-mods evo-dts -name 'qcom,audio-ext-clk.h'
           for part in ukee marble-sm7475-pm8008-overlay; do
             cpp -nostdinc "${extra[@]}" -I evo-dts -I evo-dts/qcom -I evo-headers/include -I evo-headers/scripts/dtc/include-prefixes -undef -D__DTS__ -x assembler-with-cpp "evo-dts/qcom/$part.dts" > "$part.pre"
             dtc -q -@ -I dts -O dtb -o "$part.bin" "$part.pre"
