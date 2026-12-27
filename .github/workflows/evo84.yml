@@ -1,0 +1,19 @@
+name: Review Evolution X 6.6 sources
+on:
+  push:
+    branches: [work/marble84]
+    paths: [.github/workflows/evo84.yml]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          set -euo pipefail
+          for pair in sm8450:964348b15c07c1619c63179d498f146d6d443429 sm8450-modules:6d7431efb8a676710e42f44f5c23652be9308abc sm8450-devicetrees:df72d9ecda1764dfdacd84ef5049da31447ef248; do
+            n=${pair%:*}
+            git init -q "$n"
+            git -C "$n" fetch --filter=tree:0 --no-tags --depth=55 "https://github.com/Evolution-X-Devices/kernel_xiaomi_$n.git" "${pair#*:}"
+            git -C "$n" log --format="EVO $n %H %s" FETCH_HEAD
+          done
