@@ -137,17 +137,19 @@ jobs:
                   changed.add(name)
                   frozen[name] = [after,*kind]
               require(len(changed)==256, "incomplete 166 contract")
+              # Evolution X changes shared structures, requiring a full paired set.
+              seen = set()
+              for line in (REPO.parent / ".github/scripts/evo84.tsv").read_text().splitlines():
+                  name, old, new = line.split()
+                  require(name not in seen and frozen[name][0] == old and new != old, name)
+                  frozen[name] = [new,*frozen[name][1:]]
+                  seen.add(name)
+              require(len(seen)==2314, "incomplete EvoX transition")
+              frozen.update({"__rt_mutex_init": ["0x1a86a897", "EXPORT_SYMBOL_GPL"], "bio_uninit": ["0xb3ef8ac1", "EXPORT_SYMBOL"], "rt_mutex_lock": ["0xa047ac77", "EXPORT_SYMBOL_GPL"], "rt_mutex_trylock": ["0xe5be67ca", "EXPORT_SYMBOL_GPL"], "rt_mutex_unlock": ["0x9189b985", "EXPORT_SYMBOL_GPL"]})
+              require(len(frozen)==3432 and digest(frozen)=='89525e94c30f743769efe4efcfd78f25a589441cc8e134f19ecf2c2bfa699a85', "EvoX reference")
               for row in rows:
-                  added = {n:v for n,v in row['used'].items() if n not in frozen}
-                  print("EVO_EXTRA",json.dumps(added,sort_keys=True))
-                  print("EVO_DELTA",json.dumps({n:[v,row["kernel"].get(n)] for n,v in frozen.items() if row["kernel"].get(n)!=v},sort_keys=True))
-                  print("EVO_MISSING",sorted(frozen.keys()-row['used'].keys()))
-                  print("EVO_USED",digest(row['used']))
-                  kgsl = {'__rt_mutex_init','rt_mutex_lock','rt_mutex_unlock','rt_mutex_trylock'}
-                  require(set(added)==kgsl|{'bio_uninit'}, "KGSL and ZRAM additions")
-                  require(all(added[n][1]=='EXPORT_SYMBOL_GPL' for n in kgsl), "KGSL export class")
-                  require(digest({n:v for n,v in row['used'].items() if n not in kgsl}) == "73c02086b382397ffdf0671e8e211edab8a4f989d122d59ed2284b0dc1c47dcb", "166 import contract")
-              print("166 only: verified 256 changed CRCs against 165 and all 3428 imports")
+                  require(row["used"]==frozen, "EvoX module import contract")
+              print("EvoX only: verified 3432 imports including KGSL, 2314 CRC transitions")
           '''+marker))
           PY
           git diff --check
