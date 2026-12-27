@@ -1,0 +1,339 @@
+--- a/src/kernel/sched/walt/input-boost.c
++++ b/src/kernel/sched/walt/input-boost.c
+@@ -148,6 +148,19 @@
+ 	}
+ }
+ 
++/* Charge workqueue latency to the contact that requested the boost. */
++static unsigned int marble_budget_ms(unsigned int duration, s64 stamp, s64 now)
++{
++	s64 elapsed;
++
++	if (!duration || stamp <= 0)
++		return 0;
++	if (now <= stamp)
++		return duration;
++	elapsed = (now - stamp) / 1000;
++	return elapsed >= duration ? 0 : duration - elapsed;
++}
++
+ static void do_input_boost(struct work_struct *work)
+ {
+ 	unsigned int cpu, ret;
+@@ -155,9 +168,15 @@
+ 	unsigned int boost = READ_ONCE(sysctl_sched_boost_on_input);
+ 	struct cpu_sync *i_sync_info;
+ 
+-	if (!duration)
++	s64 stamp = atomic64_read(&last_input_time);
++
++	if (!marble_budget_ms(duration, stamp, ktime_to_us(ktime_get())))
+ 		return;
+ 	cancel_delayed_work_sync(&input_boost_rem);
++	if (!marble_budget_ms(duration, stamp, ktime_to_us(ktime_get()))) {
++		do_input_boost_rem(work);
++		return;
++	}
+ 	if (sched_boost_active) {
+ 		sched_set_boost(0);
+ 		sched_boost_active = false;
+@@ -182,6 +201,11 @@
+ 			sched_boost_active = true;
+ 	}
+ 
++	duration = marble_budget_ms(duration, stamp, ktime_to_us(ktime_get()));
++	if (!duration) {
++		do_input_boost_rem(work);
++		return;
++	}
+ 	queue_delayed_work(input_boost_wq, &input_boost_rem,
+ 					msecs_to_jiffies(duration));
+ }
+@@ -339,6 +363,13 @@
+ 			goto unwind;
+ 		}
+ 
++		/* boost_adjust_notify always writes to the first related CPU.
++		 * Do not install unused requests for the other siblings.
++		 */
++		if (cpu != cpumask_first(policy->related_cpus)) {
++			cpufreq_cpu_put(policy);
++			continue;
++		}
+ 		ret = freq_qos_add_request(&policy->constraints, req,
+ 						FREQ_QOS_MIN, FREQ_QOS_MIN_DEFAULT_VALUE);
+ 		cpufreq_cpu_put(policy);
+--- a/modules/qcom/opensource/graphics-kernel/kgsl_pwrscale.c
++++ b/modules/qcom/opensource/graphics-kernel/kgsl_pwrscale.c
+@@ -28,6 +28,7 @@
+  * These variables are used to keep the latest data
+  * returned by kgsl_devfreq_get_dev_status
+  */
++static DEFINE_SPINLOCK(marble_sample_lock);
+ static struct xstats last_xstats;
+ static struct devfreq_dev_status last_status = { .private_data = &last_xstats };
+ 
+@@ -74,7 +75,12 @@
+ 		return;
+ 	/* clear old stats before waking */
+ 	memset(&psc->accum_stats, 0, sizeof(psc->accum_stats));
++	spin_lock(&marble_sample_lock);
+ 	memset(&last_xstats, 0, sizeof(last_xstats));
++	last_status.total_time = 0;
++	last_status.busy_time = 0;
++	last_status.current_frequency = kgsl_pwrctrl_active_freq(&device->pwrctrl);
++	spin_unlock(&marble_sample_lock);
+ 
+ 	/* and any hw activity from waking up*/
+ 	device->ftbl->power_stats(device, &stats);
+@@ -281,7 +287,7 @@
+ 	struct kgsl_device *device = dev_get_drvdata(dev);
+ 	struct kgsl_pwrctrl *pwrctrl;
+ 	struct kgsl_pwrscale *pwrscale;
+-	ktime_t tmp1, tmp2;
++	ktime_t end;
+ 
+ 	if (device == NULL)
+ 		return -ENODEV;
+@@ -295,7 +301,6 @@
+ 
+ 	mutex_lock(&device->mutex);
+ 
+-	tmp1 = ktime_get();
+ 	/*
+ 	 * If the GPU clock is on grab the latest power counter
+ 	 * values.  Otherwise the most recent ACTIVE values will
+@@ -303,9 +308,10 @@
+ 	 */
+ 	kgsl_pwrscale_update_stats(device);
+ 
+-	tmp2 = ktime_get();
+-	stat->total_time = ktime_us_delta(tmp2, pwrscale->time);
+-	pwrscale->time = tmp1;
++	/* End and begin consecutive samples at the same instant. */
++	end = ktime_get();
++	stat->total_time = ktime_us_delta(end, pwrscale->time);
++	pwrscale->time = end;
+ 
+ 	stat->busy_time = pwrscale->accum_stats.busy_time;
+ 
+@@ -323,6 +329,7 @@
+ 		struct xstats *last_b =
+ 			(struct xstats *)last_status.private_data;
+ 
++		spin_lock(&marble_sample_lock);
+ 		last_status.total_time = stat->total_time;
+ 		last_status.busy_time = stat->busy_time;
+ 		last_status.current_frequency = stat->current_frequency;
+@@ -333,6 +340,7 @@
+ 
+ 		pwrlevel = &pwrctrl->pwrlevels[pwrctrl->min_pwrlevel];
+ 		last_b->gpu_minfreq = pwrlevel->gpu_freq;
++		spin_unlock(&marble_sample_lock);
+ 	}
+ 
+ 	kgsl_pwrctrl_busy_time(device, stat->total_time, stat->busy_time);
+@@ -401,6 +409,7 @@
+ 	if (!device->pwrscale.devfreq_enabled)
+ 		return -EPROTO;
+ 
++	spin_lock(&marble_sample_lock);
+ 	stat->total_time = last_status.total_time;
+ 	stat->busy_time = last_status.busy_time;
+ 	stat->current_frequency = last_status.current_frequency;
+@@ -414,6 +423,7 @@
+ 		b->buslevel = last_b->buslevel;
+ 		b->gpu_minfreq = last_b->gpu_minfreq;
+ 	}
++	spin_unlock(&marble_sample_lock);
+ 	return 0;
+ }
+ 
+--- a/modules/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.c
++++ b/modules/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.c
+@@ -898,14 +898,27 @@
+ 	return DSI_CMD_SET_TIMING_SWITCH;
+ }
+ 
++static u32 marble_gamma_wait_us(u32 fps, s64 elapsed)
++{
++	u32 period;
++
++	if (!fps)
++		return 0;
++	period = DIV_ROUND_UP(USEC_PER_SEC, fps);
++	if (elapsed <= 0)
++		return period;
++	return elapsed >= period ? 0 : period - elapsed;
++}
++
+ static void dsi_panel_mi_update_gamma(struct dsi_panel *panel)
+ {
+ 	struct dsi_panel_mi *mi = &panel->mi;
+-	u32 vsync_us = mi->last_fps ? USEC_PER_SEC / mi->last_fps : 0;
+-
+-	/* The timing switch needs to take effect first */
+-	if (ktime_us_delta(ktime_get(), mi->switch_time) <= vsync_us)
+-		usleep_range(vsync_us, vsync_us + 10);
++	u32 wait_us = marble_gamma_wait_us(mi->last_fps,
++			ktime_us_delta(ktime_get(), mi->switch_time));
++
++	/* Wait until one frame since the switch, including elapsed time. */
++	if (wait_us)
++		usleep_range(wait_us, wait_us + 10);
+ 
+ 	if (dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_MI_AUTO_UPDATE_GAMMA)) {
+ 		DSI_ERR("[%s] failed to update gamma\n", panel->name);
+--- a/modules/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_power.c
++++ b/modules/qcom/opensource/wlan/qcacld-3.0/core/hdd/src/wlan_hdd_power.c
+@@ -1239,7 +1239,8 @@
+ 		hif_pm_runtime_get_noresume(hif_ctx, RTPM_ID_QOS_NOTIFY);
+ 		hdd_ctx->runtime_pm_prevented = true;
+ 	} else if (hdd_ctx->runtime_pm_prevented &&
+-		   wlan_hdd_is_cpu_cxpc_allowed(hdd_ctx, curr_val)) {
++		   (!is_any_sta_connected ||
++		    wlan_hdd_is_cpu_cxpc_allowed(hdd_ctx, curr_val))) {
+ 		hif_pm_runtime_put(hif_ctx, RTPM_ID_QOS_NOTIFY);
+ 		hdd_ctx->runtime_pm_prevented = false;
+ 	}
+--- a/src/drivers/block/zram/zram_drv.c
++++ b/src/drivers/block/zram/zram_drv.c
+@@ -298,9 +298,11 @@
+ {
+ 	int is_idle = 1;
+ 	unsigned long nr_pages = zram->disksize >> PAGE_SHIFT;
+-	int index;
++	unsigned long index;
+ 
+ 	for (index = 0; index < nr_pages; index++) {
++		if (!(index & 255))
++			cond_resched();
+ 		/*
+ 		 * Do not mark ZRAM_UNDER_WB slot as ZRAM_IDLE to close race.
+ 		 * See the comment in writeback_store.
+@@ -332,6 +334,14 @@
+ 	}
+ }
+ 
++/* Zero is reserved for the explicit "all" request. */
++static ktime_t marble_idle_cutoff(ktime_t now, u64 seconds)
++{
++	if (seconds > (u64)now / NSEC_PER_SEC)
++		return -1;
++	return now > seconds * NSEC_PER_SEC ? now - seconds * NSEC_PER_SEC : -1;
++}
++
+ static ssize_t idle_store(struct device *dev,
+ 		struct device_attribute *attr, const char *buf, size_t len)
+ {
+@@ -347,8 +357,7 @@
+ 		u64 age_sec;
+ 
+ 		if (IS_ENABLED(CONFIG_ZRAM_TRACK_ENTRY_ACTIME) && !kstrtoull(buf, 0, &age_sec))
+-			cutoff_time = ktime_sub(ktime_get_boottime(),
+-					ns_to_ktime(age_sec * NSEC_PER_SEC));
++			cutoff_time = marble_idle_cutoff(ktime_get_boottime(), age_sec);
+ 		else
+ 			goto out;
+ 	}
+@@ -688,6 +697,9 @@
+ 	}
+ 
+ 	for (; nr_pages != 0; index++, nr_pages--) {
++		/* Sparse scans can skip every submit_bio_wait(). */
++		if (!(index & 255))
++			cond_resched();
+ 		spin_lock(&zram->wb_limit_lock);
+ 		if (zram->wb_limit_enable && !zram->bd_wb_limit) {
+ 			spin_unlock(&zram->wb_limit_lock);
+--- a/src/fs/f2fs/gc.c
++++ b/src/fs/f2fs/gc.c
+@@ -71,12 +71,16 @@
+ 		if (kthread_should_stop())
+ 			break;
+ 		if (f2fs_readonly(sbi->sb)) {
++			if (foreground)
++				wake_up_all(fggc_wq);
+ 			stat_other_skip_bggc_count(sbi);
+ 			continue;
+ 		}
+ 
+ 		if (sbi->sb->s_writers.frozen >= SB_FREEZE_WRITE) {
+ 			increase_sleep_time(gc_th, &wait_ms);
++			if (foreground)
++				wake_up_all(fggc_wq);
+ 			stat_other_skip_bggc_count(sbi);
+ 			continue;
+ 		}
+@@ -86,6 +90,8 @@
+ 					STOP_CP_REASON_FAULT_INJECT);
+ 
+ 		if (!sb_start_write_trylock(sbi->sb)) {
++			if (foreground)
++				wake_up_all(fggc_wq);
+ 			stat_other_skip_bggc_count(sbi);
+ 			continue;
+ 		}
+--- a/src/drivers/devfreq/governor_msm_adreno_tz.c
++++ b/src/drivers/devfreq/governor_msm_adreno_tz.c
+@@ -377,6 +377,19 @@
+ 	return clamp_t(s64, (s64)level + delta, 0, count - 1);
+ }
+ 
++/* A stream of short idle samples may never reach FLOOR individually.
++ * In power-saving profiles allow an older, sub-1% residual to expire.
++ */
++static bool marble_quiet_bin(u64 total, u64 busy, u64 recent, unsigned int profile,
++			     unsigned int idle)
++{
++	if (!busy)
++		return true;
++	if (busy >= MIN_BUSY || busy * 100 >= total)
++		return false;
++	return recent >= FLOOR || (profile <= 1 && total >= 2ULL * idle);
++}
++
+ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
+ {
+ 	int result = 0;
+@@ -427,9 +440,9 @@
+ 	 */
+ 	if (stats->total_time && !stats->busy_time &&
+ 	    priv->bin.total_time >= marble_idle_us() &&
+-	    (!priv->bin.busy_time ||
+-	     (stats->total_time >= FLOOR && priv->bin.busy_time < MIN_BUSY &&
+-	      (u64)priv->bin.busy_time * 100 < priv->bin.total_time))) {
++	    marble_quiet_bin(priv->bin.total_time, priv->bin.busy_time,
++			     stats->total_time, READ_ONCE(marble_profile),
++			     marble_idle_us())) {
+ 		priv->bin.busy_time = 0;
+ 		level = devfreq_get_freq_level(devfreq, stats->current_frequency);
+ 		if (level >= 0 && level + 1 < devfreq->profile->max_state &&
+--- a/modules/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_core.c
++++ b/modules/qcom/opensource/touch-drivers/goodix_berlin_driver/goodix_ts_core.c
+@@ -1880,11 +1880,10 @@
+ 	int ret;
+ 
+ 	if (core_data->init_stage < CORE_INIT_STAGE2 ||
+-			atomic_read(&core_data->suspended))
++			atomic_cmpxchg(&core_data->suspended, 0, 1) != 0)
+ 		return 0;
+ 
+ 	ts_info("Suspend start");
+-	atomic_set(&core_data->suspended, 1);
+ 	/* disable irq */
+ 	hw_ops->irq_enable(core_data, false);
+ 
+@@ -1960,11 +1959,10 @@
+ 	int ret;
+ 
+ 	if (core_data->init_stage < CORE_INIT_STAGE2 ||
+-			!atomic_read(&core_data->suspended))
++			atomic_cmpxchg(&core_data->suspended, 1, 0) != 1)
+ 		return 0;
+ 
+ 	ts_info("Resume start");
+-	atomic_set(&core_data->suspended, 0);
+ 
+ 	/*
+ 	 * A gesture work queued while suspended may still be running and
