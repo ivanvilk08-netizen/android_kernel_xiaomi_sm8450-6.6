@@ -25,27 +25,12 @@ jobs:
           c=zipfile.ZipFile(io.BytesIO(z.read("payload/rootless/components.zip")))
           from pathlib import Path
           import subprocess
-          raw=z.read("hardware/marble.dtbo")
-          ov=bytearray(raw[64:])
-          for p,props in tree79.props(ov).items():
-              if p.startswith('/fragment@43/') and p.endswith(('vph_gpu2','vbat_gpu2')):
-                  off,v=props['cooling-device']
-                  assert tree79.num(v)==(4294967295,3,3)
-                  ov[off+4:off+12]=bytes.fromhex("00000004ffffffff")
-          print("DIGEST",tree79.sha(raw[:64]+ov))
-          Path('ov').write_bytes(ov)
-          b=c.read(json.loads(c.read("recipe.json"))["vendor_boot"]["dtb"])
-          while b:
-              n=tree79.word(b,4)
-              assert n
-              base,b=b[:n],b[n:]
-              if tree79.num(tree79.props(base)['']['qcom,msm-id'][1])!=(591,65536):continue
-              Path('dt').write_bytes(base)
-              subprocess.run(['fdtoverlay','-i','dt','-o','merged','ov'],check=True)
-              for p,props in tree79.props(Path('merged').read_bytes()).items():
-                  if props.get('phandle',(0,b''))[1]==(560).to_bytes(4,'big'):
-                      print("DDR",p,[(k,v.hex()[:300]) for k,(off,v) in props.items()][:18])
-                  for k,(off,v) in props.items():
-                      if ('gpu' in p and ('cooling-device'==k or 'qcom,gpu-freq'==k)) or ('ddr-cdev' in p and 'freq-table' in k):
-                          print('MAP',p,k,tree79.num(v))
+          import tree84 as t
+          raw=z.read('hardware/marble.dtbo')
+          ov=t.thermal(raw[64:])
+          assert t.thermal(ov,True)==raw[64:]
+          print("DIGEST",t.sha(raw[:4]+t.cells(64+len(ov))+raw[8:32]+t.cells(len(ov))+raw[36:64]+ov))
+          for p in ('profiles/hypert-os406-marble/dtb','profiles/os2-215-marble/dtb'):
+              t.merge(z.read(p),ov,2)
+          t.merge(c.read(json.loads(c.read("recipe.json"))["vendor_boot"]["dtb"]),ov,2)
           PY
