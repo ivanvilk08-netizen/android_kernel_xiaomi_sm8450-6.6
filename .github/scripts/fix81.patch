@@ -1,0 +1,493 @@
+--- a/src/drivers/usb/typec/ucsi/ucsi.c
++++ b/src/drivers/usb/typec/ucsi/ucsi.c
+@@ -831,7 +831,8 @@
+ 	}
+ 
+ 	/* Only notify USB controller if partner supports USB data */
+-	if (!(UCSI_CONSTAT_PARTNER_FLAGS(con->status.flags) & UCSI_CONSTAT_PARTNER_FLAG_USB))
++	if (!(con->status.flags & UCSI_CONSTAT_CONNECTED) ||
++	    !(UCSI_CONSTAT_PARTNER_FLAGS(con->status.flags) & UCSI_CONSTAT_PARTNER_FLAG_USB))
+ 		u_role = USB_ROLE_NONE;
+ 
+ 	ret = usb_role_switch_set_role(con->usb_role_sw, u_role);
+@@ -842,7 +843,7 @@
+ 
+ static int ucsi_check_connection(struct ucsi_connector *con)
+ {
+-	u8 prev_flags = con->status.flags;
++	u16 prev_flags = con->status.flags;
+ 	u64 command;
+ 	int ret;
+ 
+@@ -1234,9 +1235,14 @@
+ 
+ 	cap->fwnode = ucsi_find_fwnode(con);
+ 	con->usb_role_sw = fwnode_usb_role_switch_get(cap->fwnode);
+-	if (IS_ERR(con->usb_role_sw))
++	if (IS_ERR(con->usb_role_sw)) {
++		/* The role provider may still be probing in recovery. */
++		fwnode_handle_put(cap->fwnode);
++		destroy_workqueue(con->wq);
++		con->wq = NULL;
+ 		return dev_err_probe(ucsi->dev, PTR_ERR(con->usb_role_sw),
+ 			"con%d: failed to get usb role switch\n", con->num);
++	}
+ 
+ 	/* Delay other interactions with the con until registration is complete */
+ 	mutex_lock(&con->lock);
+@@ -1246,7 +1252,7 @@
+ 	command |= UCSI_CONNECTOR_NUMBER(con->num);
+ 	ret = ucsi_send_command(ucsi, command, &con->cap, sizeof(con->cap));
+ 	if (ret < 0)
+-		goto out_unlock;
++		goto out;
+ 
+ 	if (con->cap.op_mode & UCSI_CONCAP_OPMODE_DRP)
+ 		cap->data = TYPEC_PORT_DRD;
+@@ -1284,6 +1290,8 @@
+ 	con->port = typec_register_port(ucsi->dev, cap);
+ 	if (IS_ERR(con->port)) {
+ 		ret = PTR_ERR(con->port);
++		con->port = NULL;
++		ucsi_unregister_port_psy(con);
+ 		goto out;
+ 	}
+ 
+@@ -1366,7 +1374,8 @@
+ 	}
+ 
+ 	/* Only notify USB controller if partner supports USB data */
+-	if (!(UCSI_CONSTAT_PARTNER_FLAGS(con->status.flags) & UCSI_CONSTAT_PARTNER_FLAG_USB))
++	if (!(con->status.flags & UCSI_CONSTAT_CONNECTED) ||
++	    !(UCSI_CONSTAT_PARTNER_FLAGS(con->status.flags) & UCSI_CONSTAT_PARTNER_FLAG_USB))
+ 		u_role = USB_ROLE_NONE;
+ 
+ 	ret = usb_role_switch_set_role(con->usb_role_sw, u_role);
+@@ -1387,8 +1396,9 @@
+ 
+ out:
+ 	fwnode_handle_put(cap->fwnode);
+-out_unlock:
+ 	mutex_unlock(&con->lock);
++	if (ret && !con->port)
++		usb_role_switch_put(con->usb_role_sw);
+ 
+ 	if (ret && con->wq) {
+ 		destroy_workqueue(con->wq);
+@@ -1503,6 +1513,19 @@
+ 		return ret;
+ 	if (UCSI_CCI_CONNECTOR(cci))
+ 		ucsi_connector_change(ucsi, UCSI_CCI_CONNECTOR(cci));
++
++	/* A pre-attached adapter can finish negotiating after the initial
++	 * status read. Use the same bounded recheck as for a hot plug.
++	 */
++	for (i = 0; i < ucsi->cap.num_connectors; i++) {
++		con = &connector[i];
++		mutex_lock(&con->lock);
++		if (con->partner &&
++		    !(UCSI_CONSTAT_PARTNER_FLAGS(con->status.flags) &
++		      UCSI_CONSTAT_PARTNER_FLAG_USB))
++			ucsi_partner_task(con, ucsi_check_connection, 1, HZ);
++		mutex_unlock(&con->lock);
++	}
+ 
+ 	return 0;
+ 
+@@ -1522,6 +1545,7 @@
+ 		usb_power_delivery_unregister(con->pd);
+ 		con->pd = NULL;
+ 		typec_unregister_port(con->port);
++		usb_role_switch_put(con->usb_role_sw);
+ 		con->port = NULL;
+ 	}
+ 	kfree(connector);
+@@ -1719,6 +1743,7 @@
+ 		UCSI_BCD_GET_MINOR(ucsi->version),
+ 		UCSI_BCD_GET_SUBMINOR(ucsi->version));
+ 
++	ucsi->work_count = 0;
+ 	queue_delayed_work(system_long_wq, &ucsi->work, 0);
+ 
+ 	ucsi_debugfs_register(ucsi);
+@@ -1743,6 +1768,7 @@
+ 
+ 	ucsi_debugfs_unregister(ucsi);
+ 
++	ucsi->ntfy = 0;
+ 	/* Disable notifications */
+ 	ucsi->ops->async_write(ucsi, UCSI_CONTROL, &cmd, sizeof(cmd));
+ 
+@@ -1778,9 +1804,11 @@
+ 		usb_power_delivery_unregister(ucsi->connector[i].pd);
+ 		ucsi->connector[i].pd = NULL;
+ 		typec_unregister_port(ucsi->connector[i].port);
++		usb_role_switch_put(ucsi->connector[i].usb_role_sw);
+ 	}
+ 
+ 	kfree(ucsi->connector);
++	ucsi->connector = NULL;
+ }
+ EXPORT_SYMBOL_GPL(ucsi_unregister);
+ 
+--- a/src/drivers/cpufreq/qcom-cpufreq-hw.c
++++ b/src/drivers/cpufreq/qcom-cpufreq-hw.c
+@@ -170,16 +170,9 @@
+ 				   soc_data->accumulative_counter);
+ 	val = readl_relaxed(data->base + soc_data->reg_cycle_cntr + offset);
+ 
+-	if (val < cpu_counter->prev_cycle_counter) {
+-		/* Handle counter overflow */
+-		cpu_counter->total_cycle_counter += UINT_MAX -
+-			cpu_counter->prev_cycle_counter + val;
+-		cpu_counter->prev_cycle_counter = val;
+-	} else {
+-		cpu_counter->total_cycle_counter += val -
+-			cpu_counter->prev_cycle_counter;
+-		cpu_counter->prev_cycle_counter = val;
+-	}
++	/* Unsigned subtraction includes the wrap from UINT_MAX to zero. */
++	cpu_counter->total_cycle_counter += (u32)(val - cpu_counter->prev_cycle_counter);
++	cpu_counter->prev_cycle_counter = val;
+ 	cycle_counter_ret = cpu_counter->total_cycle_counter;
+ 	spin_unlock_irqrestore(&cpu_counter->lock, flags);
+ 
+@@ -204,9 +197,12 @@
+ 
+ 	writel_relaxed(index, data->base + soc_data->reg_perf_state);
+ 
+-	if (data->per_core_dcvs)
+-		for (i = 1; i < cpumask_weight(policy->related_cpus); i++)
++	if (data->per_core_dcvs) {
++		unsigned int count = cpumask_weight(policy->related_cpus);
++
++		for (i = 1; i < count; i++)
+ 			writel_relaxed(index, data->base + soc_data->reg_perf_state + i * 4);
++	}
+ 
+ 	if (icc_scaling_enabled)
+ 		qcom_cpufreq_set_bw(policy, freq);
+@@ -276,9 +272,12 @@
+ 	index = policy->cached_resolved_idx;
+ 	writel_relaxed(index, data->base + soc_data->reg_perf_state);
+ 
+-	if (data->per_core_dcvs)
+-		for (i = 1; i < cpumask_weight(policy->related_cpus); i++)
++	if (data->per_core_dcvs) {
++		unsigned int count = cpumask_weight(policy->related_cpus);
++
++		for (i = 1; i < count; i++)
+ 			writel_relaxed(index, data->base + soc_data->reg_perf_state + i * 4);
++	}
+ 
+ 	return policy->freq_table[index].frequency;
+ }
+@@ -435,6 +434,7 @@
+ 	int cpu = cpumask_first(policy->related_cpus);
+ 	struct device *dev = get_cpu_device(cpu);
+ 	unsigned long freq_hz, throttled_freq, thermal_pressure;
++	unsigned int requested;
+ 	struct dev_pm_opp *opp;
+ 
+ 	if (!dev)
+@@ -451,7 +451,7 @@
+ 		opp = dev_pm_opp_find_freq_ceil(dev, &freq_hz);
+ 
+ 	if (IS_ERR(opp))
+-		dev_warn(dev, "Can't find the OPP for throttling: %pe!\n", opp);
++		dev_warn_ratelimited(dev, "Can't find the OPP for throttling: %pe!\n", opp);
+ 	else
+ 		dev_pm_opp_put(opp);
+ 
+@@ -469,7 +469,8 @@
+ 	 * If h/w throttled frequency is higher than what cpufreq has requested
+ 	 * for, then stop polling and switch back to interrupt mechanism.
+ 	 */
+-	if (throttled_freq >= qcom_cpufreq_get_freq(cpufreq_cpu_get_raw(cpu))) {
++	requested = qcom_cpufreq_get_freq(policy);
++	if (throttled_freq >= requested) {
+ 		thermal_pressure = policy->cpuinfo.max_freq;
+ 
+ 		enable_irq(data->throttle_irq);
+@@ -488,7 +489,7 @@
+ 				 msecs_to_jiffies(10));
+ 	}
+ 
+-	trace_dcvsh_freq(cpu, qcom_cpufreq_get_freq(policy), throttled_freq, thermal_pressure);
++	trace_dcvsh_freq(cpu, requested, throttled_freq, thermal_pressure);
+ 
+ 	/* Update thermal pressure (the boost frequencies are accepted) */
+ 	arch_update_thermal_pressure(policy->related_cpus, thermal_pressure);
+--- a/src/drivers/ufs/host/ufs-qcom.c
++++ b/src/drivers/ufs/host/ufs-qcom.c
+@@ -435,6 +435,7 @@
+ {
+ 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+ 	int err, i;
++	bool pending = false;
+ 
+ 	if (host->cpufreq_dis)
+ 		return;
+@@ -446,20 +447,21 @@
+ 	sched_set_boost(STORAGE_BOOST_DISABLE);
+ #endif
+ 
++	atomic_set(&host->num_reqs_threshold, 0);
+ 	if (!host->cur_freq_vote)
+ 		return;
+-	atomic_set(&host->num_reqs_threshold, 0);
+ 
+ 	for (i = 0; i < host->num_cpus; i++) {
+ 		err = ufs_qcom_mod_min_cpufreq(host->cpu_info[i].first_cpu,
+ 				       host->cpu_info[i].min_cpu_scale_freq);
+-	if (err < 0)
+-		dev_err(hba->dev, "fail set cpufreq-fmin_def %d\n", err);
+-	else
+-		host->cur_freq_vote = false;
++		if (err < 0) {
++			pending = true;
++			dev_err(hba->dev, "fail set cpufreq-fmin_def %d\n", err);
++		}
+ 		dev_dbg(hba->dev, "%s: err=%d,cpu=%u\n", __func__, err,
+ 			host->cpu_info[i].first_cpu);
+ 	}
++	host->cur_freq_vote = pending;
+ }
+ 
+ static int ufs_qcom_get_pwr_dev_param(struct ufs_qcom_dev_params *qcom_param,
+@@ -1724,10 +1726,14 @@
+ 	struct freq_qos_request *qos_req;
+ 
+ 	cpus_read_lock();
+-	if (cpu_online(cpu)) {
+-		qos_req = &per_cpu(qos_min_req, cpu);
++	/* A shared policy can outlive its first online CPU. Its minimum
++	 * must also be released when the whole cluster is offline.
++	 */
++	qos_req = &per_cpu(qos_min_req, cpu);
++	if (freq_qos_request_active(qos_req))
+ 		ret = freq_qos_update_request(qos_req, new_val);
+-	}
++	else
++		ret = -ENODEV;
+ 	cpus_read_unlock();
+ 	return ret;
+ }
+@@ -1747,7 +1753,8 @@
+ 		if (!policy) {
+ 			dev_err(host->hba->dev, "Failed to get cpu(%u)freq policy\n",
+ 			cpu);
+-			return -EINVAL;
++			ret = -EINVAL;
++			goto rollback;
+ 		}
+ 
+ 		req = &per_cpu(qos_min_req, cpu);
+@@ -1757,10 +1764,17 @@
+ 		if (ret < 0) {
+ 			dev_err(host->hba->dev, "Failed to add freq qos req(%u), err=%d\n",
+ 				cpu, ret);
+-			break;
+-		}
+-	}
+-
++			goto rollback;
++		}
++	}
++
++	return 0;
++
++rollback:
++	while (i--) {
++		cpu = host->cpu_info[i].first_cpu;
++		freq_qos_remove_request(&per_cpu(qos_min_req, cpu));
++	}
+ 	return ret;
+ }
+ 
+@@ -1959,13 +1973,12 @@
+ 	struct ufs_qcom_host *host = container_of(to_delayed_work(work),
+ 							struct ufs_qcom_host,
+ 							fwork);
+-	unsigned long cur_thres = atomic_read(&host->num_reqs_threshold);
++	unsigned long cur_thres = atomic_xchg(&host->num_reqs_threshold, 0);
+ 	unsigned int freq_val = -1;
+ 	int err = -1;
+ 	int scale_up;
+ 	int i;
+-
+-	atomic_set(&host->num_reqs_threshold, 0);
++	bool pending = false;
+ 
+ 	if (cur_thres > host->max_boost_thres && !host->cur_freq_vote) {
+ 		scale_up = 1;
+@@ -1978,7 +1991,6 @@
+ 	} else
+ 		goto out;
+ 
+-	host->cur_freq_vote = true;
+ 	for (i = 0; i < host->num_cpus; i++) {
+ 		if (scale_up)
+ 			freq_val = host->cpu_info[i].max_cpu_scale_freq;
+@@ -1989,12 +2001,14 @@
+ 		if (err < 0) {
+ 			dev_err(host->hba->dev, "fail set cpufreq-fmin,freq_val=%u,cpu=%u,err=%d\n",
+ 				freq_val, host->cpu_info[i].first_cpu, err);
+-			host->cur_freq_vote = false;
+-		} else if (freq_val == host->cpu_info[i].min_cpu_scale_freq)
+-			host->cur_freq_vote = false;
++			pending = true;
++		} else if (freq_val != host->cpu_info[i].min_cpu_scale_freq) {
++			pending = true;
++		}
+ 		dev_dbg(host->hba->dev, "cur_freq_vote=%d,freq_val=%u,cth=%lu,cpu=%u\n",
+ 			host->cur_freq_vote, freq_val, cur_thres, host->cpu_info[i].first_cpu);
+ 	}
++	host->cur_freq_vote = pending;
+ out:
+ 	queue_delayed_work(host->ufs_qos->workq, &host->fwork,
+ 			   msecs_to_jiffies(host->boost_monitor_timer));
+@@ -2701,7 +2715,7 @@
+ 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+ 	struct ufs_qcom_qos_req *ufs_qos_req = host->ufs_qos;
+ 	struct qos_cpu_group *qcg;
+-	int err = 0, i;
++	int err, first_err = 0, i;
+ 
+ 	if (!host->ufs_qos)
+ 		return 0;
+@@ -2709,14 +2723,16 @@
+ 	qcg = ufs_qos_req->qcg;
+ 	for (i = 0; i < ufs_qos_req->num_groups; i++, qcg++) {
+ 		flush_work(&qcg->vwork);
+-		if (!qcg->voted)
++		if (!READ_ONCE(qcg->voted))
+ 			continue;
+ 		err = ufs_qcom_update_qos_constraints(qcg, QOS_MAX);
++		if (err && !first_err)
++			first_err = err;
+ 		if (err)
+ 			dev_err(hba->dev, "Failed (%d) removing qos grp(%d)\n",
+ 				err, i);
+ 	}
+-	return err;
++	return first_err;
+ }
+ 
+ static void ufs_qcom_wait_for_cq_hp_update(struct ufs_hba *hba)
+@@ -3017,15 +3033,16 @@
+ 		err = dev_pm_qos_update_request(qos_req, vote);
+ 		dev_dbg(qcg->host->hba->dev, "%s: vote: %d | cpu: %d | qos_req: %p\n",
+ 			__func__, vote, cpu, qos_req);
+-		if (err < 0)
++		if (err < 0) {
++			/* Even a partial vote must be undone before suspend. */
++			qcg->curr_vote = U32_MAX;
++			WRITE_ONCE(qcg->voted, true);
+ 			return err;
++		}
+ 		++qos_req;
+ 	}
+-	if (type == QOS_MAX)
+-		qcg->voted = false;
+-	else
+-		qcg->voted = true;
+ 	qcg->curr_vote = vote;
++	WRITE_ONCE(qcg->voted, type != QOS_MAX);
+ 	return 0;
+ }
+ 
+@@ -3047,7 +3064,7 @@
+ 	if (qcg->perf_core && !host->cpufreq_dis)
+ 		atomic_inc(&host->num_reqs_threshold);
+ 
+-	if (qcg->voted) {
++	if (READ_ONCE(qcg->voted)) {
+ 		dev_dbg(qcg->host->hba->dev, "%s: qcg: %p | Mask: 0x%lx - Already voted - return\n",
+ 			__func__, qcg, qcg->mask.bits[0]);
+ 		return;
+@@ -3076,6 +3093,11 @@
+ 	struct qos_cpu_group *qcg = qr->qcg;
+ 	struct cpufreq_policy *policy;
+ 	int i, err;
++
++	/* Allocate first so failure cannot strand live frequency requests. */
++	qr->workq = create_singlethread_workqueue("qc_ufs_qos_swq");
++	if (!qr->workq)
++		return -ENOMEM;
+ 
+ 	for (i = 0; i < qr->num_groups; i++, qcg++) {
+ 		qcg->qos_req = kcalloc(cpumask_weight(&qcg->mask),
+@@ -3083,8 +3105,6 @@
+ 					GFP_KERNEL);
+ 		if (!qcg->qos_req) {
+ 			err = -ENOMEM;
+-			if (!i)
+-				return err;
+ 			goto free_mem;
+ 		}
+ 		dev_dbg(dev, "%s: qcg: %p | mask: 0x%lx | mask-wt: %d | qos_req: %p\n",
+@@ -3094,12 +3114,9 @@
+ 		if (err < 0) {
+ 			dev_err(dev, "Fail (%d) add qos-req: grp-%d\n",
+ 				err, i);
+-			if (!i) {
+-				kfree(qcg->qos_req);
+-				return err;
+-			}
+ 			goto free_mem;
+ 		}
++		qcg->curr_vote = S32_MAX;
+ 		INIT_WORK(&qcg->vwork, ufs_qcom_vote_work);
+ 	}
+ 
+@@ -3125,15 +3142,17 @@
+ 			INIT_DELAYED_WORK(&host->fwork, ufs_qcom_cpufreq_dwork);
+ 		}
+ 	}
+-	qr->workq = create_singlethread_workqueue("qc_ufs_qos_swq");
+-	if (qr->workq)
+-		return 0;
+-	err = -1;
++	return 0;
+ free_mem:
+-	while (i--) {
++	for (i = 0, qcg = qr->qcg; i < qr->num_groups; i++, qcg++) {
++		if (!qcg->qos_req)
++			continue;
++		remove_group_qos(qcg);
+ 		kfree(qcg->qos_req);
+-		qcg--;
+-	}
++		qcg->qos_req = NULL;
++	}
++	destroy_workqueue(qr->workq);
++	qr->workq = NULL;
+ 	return err;
+ }
+ 
+@@ -3197,11 +3216,11 @@
+ 		if (err <= 0) {
+ 			dev_err(dev, "1 vote is needed, bailing out: %d\n",
+ 				err);
+-			goto out_err;
++			goto out_vote_err;
+ 		}
+ 		qcg->votes = kmalloc(sizeof(*qcg->votes) * err, GFP_KERNEL);
+ 		if (!qcg->votes)
+-			goto out_err;
++			goto out_vote_err;
+ 		for (i = 0; i < err; i++) {
+ 			if (of_property_read_u32_index(group_node, "vote", i,
+ 						       &qcg->votes[i]))
+@@ -3215,9 +3234,9 @@
+ 		goto out_vote_err;
+ 	return;
+ out_vote_err:
++	host->cpufreq_dis = true;
+ 	for (i = 0, qcg = qr->qcg; i < qr->num_groups; i++, qcg++)
+ 		kfree(qcg->votes);
+-out_err:
+ 	kfree(qr->qcg);
+ 	kfree(qr);
+ 	host->ufs_qos = NULL;
