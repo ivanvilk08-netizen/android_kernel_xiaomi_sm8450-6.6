@@ -1,0 +1,1398 @@
+--- a/drivers/gpio/gpiolib.h
++++ b/drivers/gpio/gpiolib.h
+@@ -34,6 +34,8 @@
+  * @descs: array of ngpio descriptors.
+  * @ngpio: the number of GPIO lines on this GPIO device, equal to the size
+  * of the @descs array.
++ * @can_sleep: indicate whether the GPIO chip driver's callbacks can sleep
++ * implying that they cannot be used from atomic context
+  * @base: GPIO base in the DEPRECATED global Linux GPIO numberspace, assigned
+  * at device creation time.
+  * @label: a descriptive name for the GPIO device, such as the part number
+@@ -47,6 +49,7 @@
+  * @sem: protects the structure from a NULL-pointer dereference of @chip by
+  *       user-space operations when the device gets unregistered during
+  *       a hot-unplug event
++ * @srcu: protects the pointer to the underlying GPIO chip
+  * @pin_ranges: range of pins served by the GPIO driver
+  *
+  * This state container holds most of the runtime variable data
+@@ -64,12 +67,14 @@
+ 	struct gpio_desc	*descs;
+ 	int			base;
+ 	u16			ngpio;
++	bool			can_sleep;
+ 	const char		*label;
+ 	void			*data;
+ 	struct list_head        list;
+ 	struct blocking_notifier_head line_state_notifier;
+ 	struct blocking_notifier_head device_notifier;
+ 	struct rw_semaphore	sem;
++	struct srcu_struct	srcu;
+ 
+ #ifdef CONFIG_PINCTRL
+ 	/*
+@@ -96,7 +101,7 @@
+  *
+  * @desc:		Array of pointers to the GPIO descriptors
+  * @size:		Number of elements in desc
+- * @chip:		Parent GPIO chip
++ * @gdev:		Parent GPIO device
+  * @get_mask:		Get mask used in fastpath
+  * @set_mask:		Set mask used in fastpath
+  * @invert_mask:	Invert mask used in fastpath
+@@ -108,14 +113,12 @@
+ struct gpio_array {
+ 	struct gpio_desc	**desc;
+ 	unsigned int		size;
+-	struct gpio_chip	*chip;
++	struct gpio_device	*gdev;
+ 	unsigned long		*get_mask;
+ 	unsigned long		*set_mask;
+ 	ANDROID_KABI_RESERVE(1);
+ 	unsigned long		invert_mask[];
+ };
+-
+-struct gpio_desc *gpiochip_get_desc(struct gpio_chip *gc, unsigned int hwnum);
+ 
+ #define for_each_gpio_desc(gc, desc)					\
+ 	for (unsigned int __i = 0;					\
+--- a/drivers/pinctrl/qcom/pinctrl-spmi-gpio.c
++++ b/drivers/pinctrl/qcom/pinctrl-spmi-gpio.c
+@@ -480,12 +480,14 @@
+ 				unsigned long *configs, unsigned nconfs)
+ {
+ 	struct pmic_gpio_state *state = pinctrl_dev_get_drvdata(pctldev);
+-	struct pmic_gpio_pad *pad;
++	struct pmic_gpio_pad *old, *pad, cpy;
+ 	unsigned param, arg;
+ 	unsigned int val;
+ 	int i, ret;
+ 
+-	pad = pctldev->desc->pins[pin].drv_data;
++	old = pctldev->desc->pins[pin].drv_data;
++	cpy = *old;
++	pad = &cpy;
+ 
+ 	pad->is_enabled = true;
+ 	pad->is_configured = true;
+@@ -652,8 +654,11 @@
+ 	val = pad->is_enabled << PMIC_GPIO_REG_MASTER_EN_SHIFT;
+ 
+ 	ret = pmic_gpio_write(state, pad, PMIC_GPIO_REG_EN_CTL, val);
+-
+-	return ret;
++	if (ret < 0)
++		return ret;
++
++	*old = cpy;
++	return 0;
+ }
+ 
+ static void pmic_gpio_config_dbg_show(struct pinctrl_dev *pctldev,
+--- a/drivers/slimbus/messaging.c
++++ b/drivers/slimbus/messaging.c
+@@ -31,22 +31,24 @@
+ 
+ 	spin_lock_irqsave(&ctrl->txn_lock, flags);
+ 	txn = idr_find(&ctrl->tid_idr, tid);
+-	spin_unlock_irqrestore(&ctrl->txn_lock, flags);
+-
+-	if (txn == NULL)
++	if (txn == NULL) {
++		spin_unlock_irqrestore(&ctrl->txn_lock, flags);
+ 		return;
++	}
+ 
+ 	msg = txn->msg;
+ 	if (msg == NULL || msg->rbuf == NULL) {
++		spin_unlock_irqrestore(&ctrl->txn_lock, flags);
+ 		dev_err(ctrl->dev, "Got response to invalid TID:%d, len:%d\n",
+ 				tid, len);
+ 		return;
+ 	}
+ 
+-	slim_free_txn_tid(ctrl, txn);
++	idr_remove(&ctrl->tid_idr, txn->tid);
+ 	memcpy_fromio(msg->rbuf, reply, len);
+ 	if (txn->comp)
+ 		complete(txn->comp);
++	spin_unlock_irqrestore(&ctrl->txn_lock, flags);
+ 
+ 	/* Remove runtime-pm vote now that response was received for TID txn */
+ 	pm_runtime_mark_last_busy(ctrl->dev);
+--- a/drivers/slimbus/qcom-ngd-ctrl.c
++++ b/drivers/slimbus/qcom-ngd-ctrl.c
+@@ -799,10 +799,17 @@
+ 	return 0;
+ 
+ rx_post_err:
++	dmaengine_terminate_sync(ctrl->dma_rx_channel);
+ 	if (!ctrl->r_mem.is_r_mem)
+ 		dma_free_coherent(dev, size, ctrl->rx_base, ctrl->rx_phys_base);
++	else {
++		ctrl->r_mem.r_vbase = ctrl->r_mem.r_vsbase;
++		ctrl->r_mem.r_res->start = ctrl->r_mem.r_pbase;
++	}
++	ctrl->rx_base = NULL;
+ rel_rx:
+ 	dma_release_channel(ctrl->dma_rx_channel);
++	ctrl->dma_rx_channel = NULL;
+ 	return ret;
+ }
+ 
+@@ -846,6 +853,7 @@
+ 	return 0;
+ rel_tx:
+ 	dma_release_channel(ctrl->dma_tx_channel);
++	ctrl->dma_tx_channel = NULL;
+ 	return ret;
+ }
+ 
+@@ -1458,9 +1466,11 @@
+ 
+ 	if (!ctrl->r_mem.is_r_mem) {
+ 		size = QCOM_SLIM_NGD_DESC_NUM * SLIM_MSGQ_BUF_LEN;
+-		dma_free_coherent(dev, size, ctrl->rx_base, ctrl->rx_phys_base);
++		if (ctrl->rx_base)
++			dma_free_coherent(dev, size, ctrl->rx_base, ctrl->rx_phys_base);
+ 		size = ((QCOM_SLIM_NGD_DESC_NUM + 1) * SLIM_MSGQ_BUF_LEN);
+-		dma_free_coherent(dev, size, ctrl->tx_base, ctrl->tx_phys_base);
++		if (ctrl->tx_base)
++			dma_free_coherent(dev, size, ctrl->tx_base, ctrl->tx_phys_base);
+ 		ctrl->tx_base = ctrl->rx_base = NULL;
+ 	} else {
+ 		ctrl->r_mem.r_vbase = ctrl->r_mem.r_vsbase;
+--- a/drivers/virtio/virtio.c
++++ b/drivers/virtio/virtio.c
+@@ -338,8 +338,6 @@
+ 
+ 	/* Acknowledge the device's existence again. */
+ 	virtio_add_status(dev, VIRTIO_CONFIG_S_ACKNOWLEDGE);
+-
+-	of_node_put(dev->dev.of_node);
+ }
+ 
+ static void virtio_dev_shutdown(struct device *_d)
+@@ -509,9 +507,11 @@
+ 
+ void unregister_virtio_device(struct virtio_device *dev)
+ {
++	struct device_node *np = dev->dev.of_node;
+ 	int index = dev->index; /* save for after device release */
+ 
+ 	device_unregister(&dev->dev);
++	of_node_put(np);
+ 	ida_free(&virtio_index_ida, index);
+ }
+ EXPORT_SYMBOL_GPL(unregister_virtio_device);
+--- a/include/asm-generic/tlb.h
++++ b/include/asm-generic/tlb.h
+@@ -272,11 +272,7 @@
+ bool __tlb_remove_folio_pages(struct mmu_gather *tlb, struct page *page,
+ 		unsigned int nr_pages, bool delay_rmap);
+ 
+-/*
+- * This both sets 'delayed_rmap', and returns true. It would be an inline
+- * function, except we define it before the 'struct mmu_gather'.
+- */
+-#define tlb_delay_rmap(tlb) (((tlb)->delayed_rmap = 1), true)
++#define tlb_can_delay_rmap() (true)
+ extern void tlb_flush_rmaps(struct mmu_gather *tlb, struct vm_area_struct *vma);
+ 
+ #endif
+@@ -286,8 +282,8 @@
+  * delay anything. That is used on S390, which flushes remote
+  * TLBs synchronously.
+  */
+-#ifndef tlb_delay_rmap
+-#define tlb_delay_rmap(tlb) (false)
++#ifndef tlb_can_delay_rmap
++#define tlb_can_delay_rmap() (false)
+ static inline void tlb_flush_rmaps(struct mmu_gather *tlb, struct vm_area_struct *vma) { }
+ #endif
+ 
+--- a/include/net/xfrm.h
++++ b/include/net/xfrm.h
+@@ -126,6 +126,13 @@
+ 	struct xfrm_address_filter *filter;
+ };
+ 
++#define XFRM_STATE_WALK_BATCH_SIZE	32
++
++struct xfrm_state_walk_batch {
++	struct xfrm_state	*states[XFRM_STATE_WALK_BATCH_SIZE];
++	unsigned int		count;
++};
++
+ enum {
+ 	XFRM_DEV_OFFLOAD_IN = 1,
+ 	XFRM_DEV_OFFLOAD_OUT,
+@@ -172,13 +179,11 @@
+ /* Full description of state of transformer. */
+ struct xfrm_state {
+ 	possible_net_t		xs_net;
+-	union {
+-		struct hlist_node	gclist;
+-		struct hlist_node	bydst;
+-	};
++	struct hlist_node	bydst;
+ 	struct hlist_node	bysrc;
++	struct hlist_node	gclist;
++	struct hlist_node	byseq;
+ 	struct hlist_node	byspi;
+-	struct hlist_node	byseq;
+ 
+ 	refcount_t		refcnt;
+ 	spinlock_t		lock;
+@@ -1233,20 +1238,20 @@
+ 	return __xfrm_policy_check2(sk, dir, skb, AF_INET6, 1);
+ }
+ 
+-int __xfrm_decode_session(struct sk_buff *skb, struct flowi *fl,
++int __xfrm_decode_session(struct net *net, struct sk_buff *skb, struct flowi *fl,
+ 			  unsigned int family, int reverse);
+ 
+-static inline int xfrm_decode_session(struct sk_buff *skb, struct flowi *fl,
++static inline int xfrm_decode_session(struct net *net, struct sk_buff *skb, struct flowi *fl,
+ 				      unsigned int family)
+ {
+-	return __xfrm_decode_session(skb, fl, family, 0);
+-}
+-
+-static inline int xfrm_decode_session_reverse(struct sk_buff *skb,
++	return __xfrm_decode_session(net, skb, fl, family, 0);
++}
++
++static inline int xfrm_decode_session_reverse(struct net *net, struct sk_buff *skb,
+ 					      struct flowi *fl,
+ 					      unsigned int family)
+ {
+-	return __xfrm_decode_session(skb, fl, family, 1);
++	return __xfrm_decode_session(net, skb, fl, family, 1);
+ }
+ 
+ int __xfrm_route_forward(struct sk_buff *skb, unsigned short family);
+@@ -1322,7 +1327,7 @@
+ {
+ 	return 1;
+ }
+-static inline int xfrm_decode_session_reverse(struct sk_buff *skb,
++static inline int xfrm_decode_session_reverse(struct net *net, struct sk_buff *skb,
+ 					      struct flowi *fl,
+ 					      unsigned int family)
+ {
+@@ -1586,6 +1591,9 @@
+ 			  struct xfrm_address_filter *filter);
+ int xfrm_state_walk(struct net *net, struct xfrm_state_walk *walk,
+ 		    int (*func)(struct xfrm_state *, int, void*), void *);
++bool xfrm_state_walk_batch(struct net *net, struct xfrm_state_walk *walk,
++			   struct xfrm_state_walk_batch *batch);
++bool xfrm_state_walk_rewind(struct xfrm_state_walk *walk, struct xfrm_state *x);
+ void xfrm_state_walk_done(struct xfrm_state_walk *walk, struct net *net);
+ struct xfrm_state *xfrm_state_alloc(struct net *net);
+ void xfrm_state_free(struct xfrm_state *x);
+@@ -1608,6 +1616,8 @@
+ {
+ 	struct xfrm_dev_offload *xdo = &x->xso;
+ 	struct net_device *dev = xdo->dev;
++
++	lockdep_assert_held(&x->lock);
+ 
+ 	if (x->xso.type != XFRM_DEV_OFFLOAD_PACKET)
+ 		return;
+--- a/kernel/events/core.c
++++ b/kernel/events/core.c
+@@ -284,6 +284,7 @@
+ 		.func = func,
+ 		.data = data,
+ 	};
++	int ret;
+ 
+ 	if (!event->parent) {
+ 		/*
+@@ -303,28 +304,31 @@
+ 		return;
+ 
+ again:
+-	if (!task_function_call(task, event_function, &efs))
+-		return;
+-
+-	local_irq_disable();
+-	cpuctx = this_cpu_ptr(&perf_cpu_context);
+-	perf_ctx_lock(cpuctx, ctx);
+-	/*
+-	 * Reload the task pointer, it might have been changed by
+-	 * a concurrent perf_event_context_sched_out().
+-	 */
+-	task = ctx->task;
+-	if (task == TASK_TOMBSTONE)
+-		goto unlock;
+-	if (ctx->is_active) {
+-		perf_ctx_unlock(cpuctx, ctx);
+-		local_irq_enable();
++	scoped_guard (irq) {
++		cpuctx = this_cpu_ptr(&perf_cpu_context);
++		guard(perf_ctx_lock)(cpuctx, ctx);
++		/*
++		 * Reload the task pointer, it might have been changed by
++		 * a concurrent perf_event_context_sched_out().
++		 */
++		task = ctx->task;
++		if (task == TASK_TOMBSTONE)
++			return;
++		if (ctx->is_active) {
++			/*
++			 * event_function() will double-check/validate
++			 * the task <-> ctx relation.
++			 */
++			get_task_struct(task);
++			break;
++		}
++		return func(event, NULL, ctx, data);
++	}
++
++	ret = task_function_call(task, event_function, &efs);
++	put_task_struct(task);
++	if (ret)
+ 		goto again;
+-	}
+-	func(event, NULL, ctx, data);
+-unlock:
+-	perf_ctx_unlock(cpuctx, ctx);
+-	local_irq_enable();
+ }
+ 
+ /*
+@@ -2392,6 +2396,7 @@
+ 	enum perf_event_state state = PERF_EVENT_STATE_OFF;
+ 	unsigned long flags = (unsigned long)info;
+ 
++	perf_pmu_disable(pmu_ctx->pmu);
+ 	ctx_time_update(cpuctx, ctx);
+ 
+ 	/*
+@@ -2402,6 +2407,13 @@
+ 		state = PERF_EVENT_STATE_EXIT;
+ 	if (flags & DETACH_DEAD)
+ 		state = PERF_EVENT_STATE_DEAD;
++
++	/*
++	 * When disabling a group leader, the whole group becomes ineligible
++	 * to run, so schedule out the full group.
++	 */
++	if (!(flags & DETACH_GROUP) && event == event->group_leader)
++		group_sched_out(event, ctx);
+ 
+ 	__event_disable(event, ctx, state);
+ 
+@@ -2433,6 +2445,7 @@
+ 			cpuctx->task_ctx = NULL;
+ 		}
+ 	}
++	perf_pmu_enable(pmu_ctx->pmu);
+ }
+ 
+ /*
+@@ -5621,14 +5634,14 @@
+ 	if (read_format & PERF_FORMAT_ID)
+ 		values[n++] = primary_event_id(leader);
+ 	if (read_format & PERF_FORMAT_LOST)
+-		values[n++] = atomic64_read(&leader->lost_samples);
++		values[n++] += atomic64_read(&leader->lost_samples);
+ 
+ 	for_each_sibling_event(sub, leader) {
+ 		values[n++] += perf_event_count(sub);
+ 		if (read_format & PERF_FORMAT_ID)
+ 			values[n++] = primary_event_id(sub);
+ 		if (read_format & PERF_FORMAT_LOST)
+-			values[n++] = atomic64_read(&sub->lost_samples);
++			values[n++] += atomic64_read(&sub->lost_samples);
+ 	}
+ 
+ unlock:
+@@ -9535,8 +9548,15 @@
+ }
+ EXPORT_SYMBOL_GPL(perf_report_aux_output_id);
+ 
++/*
++ * @period is the period of the interval that just ended. PMU drivers
++ * re-arm the counter before calling perf_event_overflow(), which sets
++ * hwc->last_period to the period of the next interval, so the overflow
++ * path passes the sample's period instead.
++ */
+ static int
+-__perf_event_account_interrupt(struct perf_event *event, int throttle)
++__perf_event_account_interrupt(struct perf_event *event, int throttle,
++			       u64 period)
+ {
+ 	struct hw_perf_event *hwc = &event->hw;
+ 	int ret = 0;
+@@ -9565,7 +9585,7 @@
+ 		hwc->freq_time_stamp = now;
+ 
+ 		if (delta > 0 && delta < 2*TICK_NSEC)
+-			perf_adjust_period(event, delta, hwc->last_period, true);
++			perf_adjust_period(event, delta, period, true);
+ 	}
+ 
+ 	return ret;
+@@ -9573,7 +9593,7 @@
+ 
+ int perf_event_account_interrupt(struct perf_event *event)
+ {
+-	return __perf_event_account_interrupt(event, 1);
++	return __perf_event_account_interrupt(event, 1, event->hw.last_period);
+ }
+ 
+ static inline bool sample_is_allowed(struct perf_event *event, struct pt_regs *regs)
+@@ -9607,7 +9627,7 @@
+ 	if (unlikely(!is_sampling_event(event)))
+ 		return 0;
+ 
+-	ret = __perf_event_account_interrupt(event, throttle);
++	ret = __perf_event_account_interrupt(event, throttle, data->period);
+ 
+ 	/*
+ 	 * XXX event_limit might not quite work as expected on inherited
+@@ -9825,7 +9845,6 @@
+ static int perf_swevent_match(struct perf_event *event,
+ 				enum perf_type_id type,
+ 				u32 event_id,
+-				struct perf_sample_data *data,
+ 				struct pt_regs *regs)
+ {
+ 	if (*this_cpu_ptr(event->pmu->pmu_disable_count))
+@@ -9893,11 +9912,10 @@
+ }
+ 
+ static void do_perf_sw_event(enum perf_type_id type, u32 event_id,
+-				    u64 nr,
+-				    struct perf_sample_data *data,
+-				    struct pt_regs *regs)
++				    u64 nr, struct pt_regs *regs, u64 addr)
+ {
+ 	struct swevent_htable *swhash = this_cpu_ptr(&swevent_htable);
++	struct perf_sample_data data;
+ 	struct perf_event *event;
+ 	struct hlist_head *head;
+ 
+@@ -9907,8 +9925,10 @@
+ 		goto end;
+ 
+ 	hlist_for_each_entry_rcu(event, head, hlist_entry) {
+-		if (perf_swevent_match(event, type, event_id, data, regs))
+-			perf_swevent_event(event, nr, data, regs);
++		if (perf_swevent_match(event, type, event_id, regs)) {
++			perf_sample_data_init(&data, addr, 0);
++			perf_swevent_event(event, nr, &data, regs);
++		}
+ 	}
+ end:
+ 	rcu_read_unlock();
+@@ -9933,13 +9953,10 @@
+ 
+ void ___perf_sw_event(u32 event_id, u64 nr, struct pt_regs *regs, u64 addr)
+ {
+-	struct perf_sample_data data;
+-
+ 	if (WARN_ON_ONCE(!regs))
+ 		return;
+ 
+-	perf_sample_data_init(&data, addr, 0);
+-	do_perf_sw_event(PERF_TYPE_SOFTWARE, event_id, nr, &data, regs);
++	do_perf_sw_event(PERF_TYPE_SOFTWARE, event_id, nr, regs, addr);
+ }
+ 
+ void __perf_sw_event(u32 event_id, u64 nr, struct pt_regs *regs, u64 addr)
+@@ -10528,6 +10545,8 @@
+ 	prog = READ_ONCE(event->prog);
+ 	if (prog) {
+ 		perf_prepare_sample(data, event, regs);
++		if (!(data->sample_flags & PERF_SAMPLE_ADDR))
++			data->addr = 0;
+ 		ret = bpf_prog_run(prog, &ctx);
+ 	}
+ 	rcu_read_unlock();
+@@ -12908,14 +12927,21 @@
+ 
+ 	mutex_unlock(&ctx->mutex);
+ 
++	/*
++	 * Publish the event on the owner's list before dropping
++	 * exec_update_lock. Otherwise a concurrent exec() can run
++	 * perf_event_remove_on_exec() and clear event->owner before
++	 * owner_entry is linked, leaving an ownerless event on
++	 * current->perf_event_list that perf_release() won't unlink.
++	 */
++	mutex_lock(&current->perf_event_mutex);
++	list_add_tail(&event->owner_entry, &current->perf_event_list);
++	mutex_unlock(&current->perf_event_mutex);
++
+ 	if (task) {
+ 		up_read(&task->signal->exec_update_lock);
+ 		put_task_struct(task);
+ 	}
+-
+-	mutex_lock(&current->perf_event_mutex);
+-	list_add_tail(&event->owner_entry, &current->perf_event_list);
+-	mutex_unlock(&current->perf_event_mutex);
+ 
+ 	/*
+ 	 * Drop the reference on the group_event after placing the
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -2566,9 +2566,12 @@
+ 	retval = copy_mm(clone_flags, p);
+ 	if (retval)
+ 		goto bad_fork_cleanup_signal;
++	retval = user_events_fork(p, clone_flags);
++	if (retval)
++		goto bad_fork_cleanup_mm;
+ 	retval = copy_namespaces(clone_flags, p);
+ 	if (retval)
+-		goto bad_fork_cleanup_mm;
++		goto bad_fork_cleanup_user_events;
+ 	retval = copy_io(clone_flags, p);
+ 	if (retval)
+ 		goto bad_fork_cleanup_namespaces;
+@@ -2806,7 +2809,6 @@
+ 
+ 	trace_task_newtask(p, clone_flags);
+ 	uprobe_copy_process(p, clone_flags);
+-	user_events_fork(p, clone_flags);
+ 
+ 	trace_android_vh_lock_task_fork(p);
+ 	copy_oom_score_adj(clone_flags, p);
+@@ -2835,6 +2837,8 @@
+ 		exit_io_context(p);
+ bad_fork_cleanup_namespaces:
+ 	exit_task_namespaces(p);
++bad_fork_cleanup_user_events:
++	user_events_exit(p);
+ bad_fork_cleanup_mm:
+ 	if (p->mm) {
+ 		struct mm_struct *mm = p->mm;
+--- a/mm/huge_memory.c
++++ b/mm/huge_memory.c
+@@ -1966,6 +1966,7 @@
+ 	return 0;
+ }
+ 
++#ifdef CONFIG_ADVISE_SYSCALLS
+ /*
+  * Return true if we do MADV_FREE successfully on entire pmd page.
+  * Otherwise, return false.
+@@ -1997,20 +1998,12 @@
+ 
+ 	folio = pfn_folio(pmd_pfn(orig_pmd));
+ 	/*
+-	 * If other processes are mapping this folio, we couldn't discard
+-	 * the folio unless they all do MADV_FREE so let's skip the folio.
+-	 */
+-	if (folio_likely_mapped_shared(folio))
+-		goto out;
+-
+-	if (!folio_trylock(folio))
+-		goto out;
+-
+-	/*
+ 	 * If user want to discard part-pages of THP, split it so MADV_FREE
+ 	 * will deactivate only them.
+ 	 */
+ 	if (next - addr != HPAGE_PMD_SIZE) {
++		if (folio_likely_mapped_shared(folio) || !folio_trylock(folio))
++			goto out;
+ 		folio_get(folio);
+ 		spin_unlock(ptl);
+ 		split_folio(folio);
+@@ -2019,9 +2012,8 @@
+ 		goto out_unlocked;
+ 	}
+ 
+-	if (folio_test_dirty(folio))
+-		folio_clear_dirty(folio);
+-	folio_unlock(folio);
++	if (!madvise_free_try_prepare_folio(folio, 1))
++		goto out;
+ 
+ 	if (pmd_young(orig_pmd) || pmd_dirty(orig_pmd)) {
+ 		pmdp_invalidate(vma, addr, pmd);
+@@ -2039,6 +2031,7 @@
+ out_unlocked:
+ 	return ret;
+ }
++#endif /* CONFIG_ADVISE_SYSCALLS */
+ 
+ static inline void zap_deposited_table(struct mm_struct *mm, pmd_t *pmd)
+ {
+@@ -2054,6 +2047,7 @@
+ {
+ 	pmd_t orig_pmd;
+ 	spinlock_t *ptl;
++	bool flush_early;
+ 
+ 	tlb_change_page_size(tlb, HPAGE_PMD_SIZE);
+ 
+@@ -2070,9 +2064,18 @@
+ 						tlb->fullmm);
+ 	arch_check_zapped_pmd(vma, orig_pmd);
+ 	tlb_remove_pmd_tlb_entry(tlb, pmd, addr);
++	/*
++	 * Flush under the PMD lock if stale translations could still write
++	 * to a file mapping that supports writeback.
++	 */
++	flush_early = tlb_can_delay_rmap() && !tlb->fullmm &&
++		      pmd_present(orig_pmd) && pmd_dirty(orig_pmd) &&
++		      vma->vm_file && mapping_can_writeback(vma->vm_file->f_mapping);
+ 	if (vma_is_special_huge(vma)) {
+ 		if (arch_needs_pgtable_deposit())
+ 			zap_deposited_table(tlb->mm, pmd);
++		if (flush_early && vma_is_fsdax(vma))
++			tlb_flush_mmu_tlbonly(tlb);
+ 		spin_unlock(ptl);
+ 	} else if (is_huge_zero_pmd(orig_pmd)) {
+ 		zap_deposited_table(tlb->mm, pmd);
+@@ -2080,7 +2083,7 @@
+ 	} else {
+ 		struct folio *folio = NULL;
+ 		struct page *page = NULL;
+-		int flush_needed = 1;
++		bool queue_page = true, force_flush = false;
+ 
+ 		if (pmd_present(orig_pmd)) {
+ 			page = pmd_page(orig_pmd);
+@@ -2092,7 +2095,7 @@
+ 			VM_BUG_ON(!is_pmd_migration_entry(orig_pmd));
+ 			entry = pmd_to_swp_entry(orig_pmd);
+ 			folio = pfn_swap_entry_folio(entry);
+-			flush_needed = 0;
++			queue_page = false;
+ 		} else
+ 			WARN_ONCE(1, "Non present huge pmd without pmd migration enabled!");
+ 
+@@ -2107,6 +2110,12 @@
+ 
+ 			if (pmd_present(orig_pmd) && pmd_dirty(orig_pmd))
+ 				folio_mark_dirty(folio);
++			if (flush_early) {
++				force_flush = __tlb_remove_page_size(tlb,
++						page, false, HPAGE_PMD_SIZE);
++				queue_page = false;
++				tlb_flush_mmu_tlbonly(tlb);
++			}
+ 		}
+ 
+ 		/* Remove the rmap after transferring the dirty bit to the folio. */
+@@ -2116,8 +2125,10 @@
+ 		}
+ 
+ 		spin_unlock(ptl);
+-		if (flush_needed)
+-			tlb_remove_page_size(tlb, &folio->page, HPAGE_PMD_SIZE);
++		if (queue_page)
++			tlb_remove_page_size(tlb, page, HPAGE_PMD_SIZE);
++		else if (force_flush)
++			tlb_flush_mmu(tlb);
+ 	}
+ 	return 1;
+ }
+@@ -3446,6 +3457,7 @@
+ 	struct mem_cgroup *memcg, *old_memcg;
+ 	struct address_space *mapping = NULL;
+ 	struct anon_vma *anon_vma = NULL;
++	unsigned int nofs_flags;
+ 	int extra_pins, ret;
+ 	pgoff_t end;
+ 	bool is_hzp;
+@@ -3462,6 +3474,14 @@
+ 
+ 	if (folio_test_writeback(folio))
+ 		return -EBUSY;
++
++	/*
++	 * We might allocate memory while holding the folio lock. Direct
++	 * reclaim or compaction could try evicting the inode, isolating and
++	 * locking our folio, or wait for writeback on cgroup v1, to then
++	 * deadlock on folio locks.
++	 */
++	nofs_flags = memalloc_nofs_save();
+ 
+ 	/*
+ 	 * switch to folio's memcg as xarray node allocation can happen and
+@@ -3628,6 +3648,7 @@
+ 	/* restore to caller's old_memcg */
+ 	set_active_memcg(old_memcg);
+ 	xas_destroy(&xas);
++	memalloc_nofs_restore(nofs_flags);
+ 
+ 	if (!folio_can_split(folio)) {
+ 		count_vm_event(!ret ? THP_SHATTER_PAGE : THP_SHATTER_PAGE_FAILED);
+--- a/mm/madvise.c
++++ b/mm/madvise.c
+@@ -682,6 +682,38 @@
+ 	return 0;
+ }
+ 
++bool madvise_free_try_prepare_folio(struct folio *folio, int nr_mappings)
++{
++	if (!folio_test_swapcache(folio) && !folio_test_dirty(folio))
++		return true;
++
++	if (folio_mapcount(folio) != nr_mappings || !folio_trylock(folio))
++		return false;
++
++	/*
++	 * KSM folios can gain new mappings at any time, so we must
++	 * not clear their dirty flag.
++	 */
++	if (folio_test_ksm(folio))
++		goto unlock;
++
++	/*
++	 * Check under the folio lock that the folio is exclusive: we own all
++	 * mappings, and there are no references from swap entries.
++	 */
++	if (folio_mapcount(folio) != nr_mappings)
++		goto unlock;
++	if (folio_test_swapcache(folio) && !folio_free_swap(folio))
++		goto unlock;
++
++	folio_clear_dirty(folio);
++	folio_unlock(folio);
++	return true;
++unlock:
++	folio_unlock(folio);
++	return false;
++}
++
+ static int madvise_free_pte_range(pmd_t *pmd, unsigned long addr,
+ 				unsigned long end, struct mm_walk *walk)
+ 
+@@ -783,37 +815,8 @@
+ 				ptent = pte_mkdirty(ptent);
+ 		}
+ 
+-		if (folio_test_swapcache(folio) || folio_test_dirty(folio)) {
+-			if (!folio_trylock(folio))
+-				continue;
+-			/*
+-			 * KSM folios can gain new mappings at any time, so we must
+-			 * not clear their dirty flag.
+-			 */
+-			if (folio_test_ksm(folio)) {
+-				folio_unlock(folio);
+-				continue;
+-			}
+-
+-			/*
+-			 * If we have a large folio at this point, we know it is
+-			 * fully mapped so if its mapcount is the same as its
+-			 * number of pages, it must be exclusive.
+-			 */
+-			if (folio_mapcount(folio) != folio_nr_pages(folio)) {
+-				folio_unlock(folio);
+-				continue;
+-			}
+-
+-			if (folio_test_swapcache(folio) &&
+-			    !folio_free_swap(folio)) {
+-				folio_unlock(folio);
+-				continue;
+-			}
+-
+-			folio_clear_dirty(folio);
+-			folio_unlock(folio);
+-		}
++		if (!madvise_free_try_prepare_folio(folio, nr))
++			continue;
+ 
+ 		if (pte_young(ptent) || pte_dirty(ptent)) {
+ 			clear_young_dirty_ptes(vma, addr, pte, nr, cydp_flags);
+--- a/mm/memory.c
++++ b/mm/memory.c
+@@ -1493,7 +1493,7 @@
+ 		ptent = get_and_clear_full_ptes(mm, addr, pte, nr, tlb->fullmm);
+ 		if (pte_dirty(ptent)) {
+ 			folio_mark_dirty(folio);
+-			if (tlb_delay_rmap(tlb)) {
++			if (tlb_can_delay_rmap()) {
+ 				delay_rmap = true;
+ 				*force_flush = true;
+ 			}
+@@ -3374,8 +3374,11 @@
+ 		entry = mk_pte(&new_folio->page, vma->vm_page_prot);
+ 		entry = pte_sw_mkyoung(entry);
+ 		if (unlikely(unshare)) {
++			entry = pte_mkdirty(entry);
+ 			if (pte_soft_dirty(vmf->orig_pte))
+ 				entry = pte_mksoft_dirty(entry);
++			else
++				entry = pte_clear_soft_dirty(entry);
+ 			if (pte_uffd_wp(vmf->orig_pte))
+ 				entry = pte_mkuffd_wp(entry);
+ 		} else {
+@@ -5016,6 +5019,12 @@
+ 	if (write && !(vma->vm_flags & VM_SHARED)) {
+ 		add_mm_counter(vma->vm_mm, MM_ANONPAGES, nr);
+ 		VM_BUG_ON_FOLIO(nr != 1, folio);
++		/*
++		 * Concurrent zapping might have dropped the PTL but not flushed
++		 * the TLB yet. Flush before installing a new folio.
++		 */
++		if (mm_tlb_flush_pending(vma->vm_mm))
++			flush_tlb_page(vma, addr);
+ 		folio_add_new_anon_rmap(folio, vma, addr, RMAP_EXCLUSIVE);
+ 		folio_add_lru_vma(folio, vma);
+ 	} else {
+--- a/mm/migrate.c
++++ b/mm/migrate.c
+@@ -1155,35 +1155,15 @@
+ }
+ 
+ /* Obtain the lock on page, remove all ptes. */
+-static int migrate_folio_unmap(new_folio_t get_new_folio,
+-		free_folio_t put_new_folio, unsigned long private,
+-		struct folio *src, struct folio **dstp, enum migrate_mode mode,
+-		enum migrate_reason reason, struct list_head *ret)
+-{
+-	struct folio *dst;
++static int migrate_folio_unmap(struct folio *src, struct folio *dst,
++		enum migrate_mode mode, struct list_head *ret)
++{
+ 	int rc = -EAGAIN;
+ 	int old_page_state = 0;
+ 	struct anon_vma *anon_vma = NULL;
+ 	bool is_lru = data_race(!__folio_test_movable(src));
+ 	bool locked = false;
+ 	bool dst_locked = false;
+-
+-	if (folio_ref_count(src) == 1) {
+-		/* Folio was freed from under us. So we are done. */
+-		folio_clear_active(src);
+-		folio_clear_unevictable(src);
+-		/* free_pages_prepare() will clear PG_isolated. */
+-		list_del(&src->lru);
+-		migrate_folio_done(src, reason);
+-		return MIGRATEPAGE_SUCCESS;
+-	}
+-
+-	dst = get_new_folio(src, private);
+-	if (!dst)
+-		return -ENOMEM;
+-	*dstp = dst;
+-
+-	dst->private = NULL;
+ 
+ 	if (!folio_trylock(src)) {
+ 		if (mode == MIGRATE_ASYNC)
+@@ -1311,7 +1291,8 @@
+ 
+ 	migrate_folio_undo_src(src, old_page_state & PAGE_WAS_MAPPED,
+ 			       anon_vma, locked, ret);
+-	migrate_folio_undo_dst(dst, dst_locked, put_new_folio, private);
++	if (dst_locked)
++		folio_unlock(dst);
+ 
+ 	return rc;
+ }
+@@ -1704,8 +1685,10 @@
+ 	int pass = 0;
+ 	bool is_thp = false;
+ 	bool is_large = false;
+-	struct folio *folio, *folio2, *dst = NULL, *dst2;
++	struct folio *folio, *folio2, *dst, *dst2;
+ 	int rc, rc_saved = 0, nr_pages;
++	LIST_HEAD(pending_folios);
++	LIST_HEAD(new_folios);
+ 	LIST_HEAD(unmap_folios);
+ 	LIST_HEAD(dst_folios);
+ 	bool nosplit = (reason == MR_NUMA_MISPLACED);
+@@ -1721,6 +1704,12 @@
+ 		nr_retry_pages = 0;
+ 		migrate_break = false;
+ 
++		/*
++		 * Prepare the source folios, and allocate the destination
++		 * folios before locking any source folio. We must be careful
++		 * when allocating memory while holding folio locks, so just
++		 * avoid it.
++		 */
+ 		list_for_each_entry_safe(folio, folio2, from, lru) {
+ 			is_large = folio_test_large(folio);
+ 			is_thp = is_large && folio_test_pmd_mappable(folio);
+@@ -1785,23 +1774,39 @@
+ 				continue;
+ 			}
+ 
+-			rc = migrate_folio_unmap(get_new_folio, put_new_folio,
+-					private, folio, &dst, mode, reason,
+-					ret_folios);
+ 			/*
+-			 * The rules are:
+-			 *	Success: folio will be freed
+-			 *	Unmap: folio will be put on unmap_folios list,
+-			 *	       dst folio put on dst_folios list
+-			 *	-EAGAIN: stay on the from list
+-			 *	-ENOMEM: stay on the from list
+-			 *	Other errno: put on ret_folios list
++			 * If we are holding the last folio reference, the folio
++			 * was freed from under us, so just drop our reference.
+ 			 */
+-			switch(rc) {
+-			case -ENOMEM:
++			if (folio_ref_count(folio) == 1) {
++				folio_clear_active(folio);
++				folio_clear_unevictable(folio);
++				/* free_pages_prepare() will clear PG_isolated. */
++				list_del(&folio->lru);
++				migrate_folio_done(folio, reason);
++				stats->nr_succeeded += nr_pages;
++				stats->nr_thp_succeeded += is_thp;
++				continue;
++			}
++
++			/*
++			 * Don't allocate while holding folio locks, but leave
++			 * the folio to the one-by-one fallback in
++			 * migrate_pages_sync().
++			 */
++			if (!list_empty(&unmap_folios)) {
++				retry++;
++				thp_retry += is_thp;
++				nr_retry_pages += nr_pages;
++				continue;
++			}
++
++			dst = get_new_folio(folio, private);
++			if (!dst) {
+ 				/*
+ 				 * When memory is low, don't bother to try to migrate
+-				 * other folios, move unmapped folios, then exit.
++				 * other folios, migrate the folios that we have
++				 * destination folios for, then exit.
+ 				 */
+ 				nr_failed++;
+ 				stats->nr_thp_failed += is_thp;
+@@ -1812,7 +1817,7 @@
+ 					if (!ret) {
+ 						stats->nr_thp_split += is_thp;
+ 						stats->nr_split += is_large;
+-						break;
++						continue;
+ 					} else if (reason == MR_LONGTERM_PIN &&
+ 						   ret == -EAGAIN) {
+ 						/*
+@@ -1825,30 +1830,50 @@
+ 						/* Undo duplicated failure counting. */
+ 						nr_failed--;
+ 						stats->nr_thp_failed -= is_thp;
+-						break;
++						continue;
+ 					}
+ 				}
+ 
+-				stats->nr_failed_pages += nr_pages + nr_retry_pages;
+-				/* nr_failed isn't updated for not used */
+-				stats->nr_thp_failed += thp_retry;
+-				rc_saved = rc;
+-				if (list_empty(&unmap_folios))
+-					goto out;
+-				else
+-					goto move;
++				stats->nr_failed_pages += nr_pages;
++				rc_saved = -ENOMEM;
++				break;
++			}
++			/* Remember the source folio until we unmap it. */
++			dst->private = folio;
++			list_move_tail(&folio->lru, &pending_folios);
++			list_add_tail(&dst->lru, &new_folios);
++		}
++
++		/*
++		 * Lock and unmap the source folios. Each destination folio
++		 * remembers its source folio in ->private, so walk the
++		 * destination folios.
++		 */
++		list_for_each_entry_safe(dst, dst2, &new_folios, lru) {
++			folio = dst->private;
++			is_thp = folio_test_large(folio) && folio_test_pmd_mappable(folio);
++			nr_pages = folio_nr_pages(folio);
++
++			cond_resched_tasks_rcu_qs();
++
++			rc = migrate_folio_unmap(folio, dst, mode, ret_folios);
++			/*
++			 * The rules are:
++			 *	Unmap: folio will be put on unmap_folios list,
++			 *	       dst folio put on dst_folios list
++			 *	-EAGAIN: stay on the pending_folios list,
++			 *		 keep dst
++			 *	Other errno: put on ret_folios list, free dst
++			 */
++			switch (rc) {
+ 			case -EAGAIN:
+ 				retry++;
+ 				thp_retry += is_thp;
+ 				nr_retry_pages += nr_pages;
+ 				break;
+-			case MIGRATEPAGE_SUCCESS:
+-				stats->nr_succeeded += nr_pages;
+-				stats->nr_thp_succeeded += is_thp;
+-				break;
+ 			case MIGRATEPAGE_UNMAP:
+ 				list_move_tail(&folio->lru, &unmap_folios);
+-				list_add_tail(&dst->lru, &dst_folios);
++				list_move_tail(&dst->lru, &dst_folios);
+ 				trace_android_vh_migrate_pages_batch_break(folio, from,
+ 						reason, &migrate_break, &nr_left);
+ 				if (migrate_break) {
+@@ -1863,11 +1888,25 @@
+ 				 * removed from migration folio list and not
+ 				 * retried in the next outer loop.
+ 				 */
++				list_del(&dst->lru);
++				dst->private = NULL;
++				migrate_folio_undo_dst(dst, false,
++						       put_new_folio, private);
+ 				nr_failed++;
+ 				stats->nr_thp_failed += is_thp;
+ 				stats->nr_failed_pages += nr_pages;
+ 				break;
+ 			}
++		}
++
++		if (rc_saved) {
++			stats->nr_failed_pages += nr_retry_pages;
++			/* We return rc_saved, so don't update nr_failed. */
++			stats->nr_thp_failed += thp_retry;
++			rc = rc_saved;
++			if (list_empty(&unmap_folios))
++				goto out;
++			goto move;
+ 		}
+ 	}
+ batch_break:
+@@ -1942,6 +1981,12 @@
+ 		dst = dst2;
+ 		dst2 = list_next_entry(dst, lru);
+ 	}
++	list_for_each_entry_safe(dst, dst2, &new_folios, lru) {
++		list_del(&dst->lru);
++		dst->private = NULL;
++		migrate_folio_undo_dst(dst, false, put_new_folio, private);
++	}
++	list_splice(&pending_folios, from);
+ 
+ 	return rc;
+ }
+--- a/mm/vmscan.c
++++ b/mm/vmscan.c
+@@ -2090,6 +2090,12 @@
+ 			if (!ignore_references)
+ 				trace_android_vh_folio_trylock_set(folio);
+ 			try_to_unmap(folio, flags);
++			/*
++			 * Flush deferred writable TLB entries before we could
++			 * drop the folio lock and others could start writeback.
++			 */
++			if (folio_test_dirty(folio))
++				try_to_unmap_flush_dirty();
+ 			if (folio_mapped(folio)) {
+ 				stat->nr_unmap_fail += nr_pages;
+ 				if (!was_swapbacked &&
+@@ -2146,12 +2152,6 @@
+ 			if (!sc->may_writepage)
+ 				goto keep_locked;
+ 
+-			/*
+-			 * Folio is dirty. Flush the TLB if a writable entry
+-			 * potentially exists to avoid CPU writes after I/O
+-			 * starts and then write it out here.
+-			 */
+-			try_to_unmap_flush_dirty();
+ 			switch (pageout(folio, mapping, &plug)) {
+ 			case PAGE_KEEP:
+ 				goto keep_locked;
+--- a/net/ipv6/netfilter/nf_conntrack_reasm.c
++++ b/net/ipv6/netfilter/nf_conntrack_reasm.c
+@@ -318,8 +318,9 @@
+ static int nf_ct_frag6_reasm(struct frag_queue *fq, struct sk_buff *skb,
+ 			     struct sk_buff *prev_tail, struct net_device *dev)
+ {
++	int payload_len, unfrag_len;
++	struct frag_hdr *fhdr;
+ 	void *reasm_data;
+-	int payload_len;
+ 	u8 ecn;
+ 
+ 	inet_frag_kill(&fq->q);
+@@ -343,14 +344,20 @@
+ 
+ 	/* We have to remove fragment header from datagram and to relocate
+ 	 * header in order to calculate ICV correctly. */
+-	skb_network_header(skb)[fq->nhoffset] = skb_transport_header(skb)[0];
++	fhdr = (struct frag_hdr *)skb->data - 1;
++	skb_network_header(skb)[fq->nhoffset] = fhdr->nexthdr;
+ 	memmove(skb->head + sizeof(struct frag_hdr), skb->head,
+ 		(skb->data - skb->head) - sizeof(struct frag_hdr));
+ 	if (skb_mac_header_was_set(skb))
+ 		skb->mac_header += sizeof(struct frag_hdr);
+ 	skb->network_header += sizeof(struct frag_hdr);
+ 
+-	skb_reset_transport_header(skb);
++	/* Adjust transport_header if it points to the memmove'd area. */
++	if (skb_transport_header_was_set(skb) &&
++	    skb_transport_header(skb) < skb->data)
++		skb->transport_header += sizeof(struct frag_hdr);
++
++	unfrag_len = -skb_network_offset(skb);
+ 
+ 	inet_frag_reasm_finish(&fq->q, skb, reasm_data, false);
+ 
+@@ -363,8 +370,7 @@
+ 
+ 	/* Yes, and fold redundant checksum back. 8) */
+ 	if (skb->ip_summed == CHECKSUM_COMPLETE)
+-		skb->csum = csum_partial(skb_network_header(skb),
+-					 skb_network_header_len(skb),
++		skb->csum = csum_partial(skb_network_header(skb), unfrag_len,
+ 					 skb->csum);
+ 
+ 	fq->q.rb_fragments = RB_ROOT;
+@@ -400,6 +406,7 @@
+ 	int start = netoff + sizeof(struct ipv6hdr);
+ 	int len = skb->len - start;
+ 	u8 prevhdr = NEXTHDR_IPV6;
++	int exthdr_cnt = 0;
+ 
+ 	while (nexthdr != NEXTHDR_FRAGMENT) {
+ 		struct ipv6_opt_hdr hdr;
+@@ -412,6 +419,9 @@
+ 			pr_debug("next header is none\n");
+ 			return -1;
+ 		}
++		if (unlikely(exthdr_cnt++ >= IP6_MAX_EXT_HDRS_CNT))
++			return -1;
++
+ 		if (len < (int)sizeof(struct ipv6_opt_hdr)) {
+ 			pr_debug("too short\n");
+ 			return -1;
+@@ -443,7 +453,6 @@
+ 
+ int nf_ct_frag6_gather(struct net *net, struct sk_buff *skb, u32 user)
+ {
+-	u16 savethdr = skb->transport_header;
+ 	u8 nexthdr = NEXTHDR_FRAGMENT;
+ 	int fhoff, nhoff, ret;
+ 	struct frag_hdr *fhdr;
+@@ -471,9 +480,8 @@
+ 	if (!pskb_may_pull(skb, fhoff + sizeof(*fhdr)))
+ 		return -ENOMEM;
+ 
+-	skb_set_transport_header(skb, fhoff);
+ 	hdr = ipv6_hdr(skb);
+-	fhdr = (struct frag_hdr *)skb_transport_header(skb);
++	fhdr = (struct frag_hdr *)(skb->data + fhoff);
+ 
+ 	fq = fq_find(net, fhdr->identification, user, hdr,
+ 		     skb->dev ? skb->dev->ifindex : 0);
+@@ -485,10 +493,8 @@
+ 	spin_lock_bh(&fq->q.lock);
+ 
+ 	ret = nf_ct_frag6_queue(fq, skb, fhdr, nhoff);
+-	if (ret == -EPROTO) {
+-		skb->transport_header = savethdr;
++	if (ret == -EPROTO)
+ 		ret = 0;
+-	}
+ 
+ 	spin_unlock_bh(&fq->q.lock);
+ 	inet_frag_put(&fq->q);
+--- a/net/netfilter/nf_conntrack_netlink.c
++++ b/net/netfilter/nf_conntrack_netlink.c
+@@ -2221,6 +2221,26 @@
+ }
+ 
+ static struct nf_conn *
++ctnetlink_find_get_master(struct net *net, const struct nf_conntrack_zone *zone,
++			  const struct nf_conntrack_tuple *tuple)
++{
++	struct nf_conntrack_tuple_hash *master_h;
++	struct nf_conn *master_ct;
++
++	master_h = nf_conntrack_find_get(net, zone, tuple);
++	if (!master_h)
++		return ERR_PTR(-ENOENT);
++
++	master_ct = nf_ct_tuplehash_to_ctrack(master_h);
++	if (!nf_ct_master_acceptable(master_ct)) {
++		nf_ct_put(master_ct);
++		return ERR_PTR(-EMLINK);
++	}
++
++	return master_ct;
++}
++
++static struct nf_conn *
+ ctnetlink_create_conntrack(struct net *net,
+ 			   const struct nf_conntrack_zone *zone,
+ 			   const struct nlattr * const cda[],
+@@ -2340,7 +2360,6 @@
+ 	/* setup master conntrack: this is a confirmed expectation */
+ 	if (cda[CTA_TUPLE_MASTER]) {
+ 		struct nf_conntrack_tuple master;
+-		struct nf_conntrack_tuple_hash *master_h;
+ 		struct nf_conn *master_ct;
+ 
+ 		err = ctnetlink_parse_tuple(cda, &master, CTA_TUPLE_MASTER,
+@@ -2348,12 +2367,11 @@
+ 		if (err < 0)
+ 			goto err2;
+ 
+-		master_h = nf_conntrack_find_get(net, zone, &master);
+-		if (master_h == NULL) {
+-			err = -ENOENT;
++		master_ct = ctnetlink_find_get_master(net, zone, &master);
++		if (IS_ERR(master_ct)) {
++			err = PTR_ERR(master_ct);
+ 			goto err2;
+ 		}
+-		master_ct = nf_ct_tuplehash_to_ctrack(master_h);
+ 		__set_bit(IPS_EXPECTED_BIT, &ct->status);
+ 		ct->master = master_ct;
+ 	}
+@@ -3588,7 +3606,6 @@
+ 			u_int8_t u3, u32 portid, int report)
+ {
+ 	struct nf_conntrack_tuple tuple, mask, master_tuple;
+-	struct nf_conntrack_tuple_hash *h = NULL;
+ 	struct nf_conntrack_helper *helper = NULL;
+ 	struct nf_conntrack_expect *exp;
+ 	struct nf_conn *ct;
+@@ -3609,10 +3626,9 @@
+ 		return err;
+ 
+ 	/* Look for master conntrack of this expectation */
+-	h = nf_conntrack_find_get(net, zone, &master_tuple);
+-	if (!h)
+-		return -ENOENT;
+-	ct = nf_ct_tuplehash_to_ctrack(h);
++	ct = ctnetlink_find_get_master(net, zone, &master_tuple);
++	if (IS_ERR(ct))
++		return PTR_ERR(ct);
+ 
+ 	rcu_read_lock();
+ 	if (cda[CTA_EXPECT_HELP_NAME]) {
+--- a/net/netlink/genetlink.c
++++ b/net/netlink/genetlink.c
+@@ -83,6 +83,8 @@
+  * cater to that by giving it a static family and group ID.
+  * Bit 18 is marked as already used since the PMCRAID driver
+  * did the same thing as the VFS quota code (maybe copied?)
++ * These IDs can be joined only after the family that owns them
++ * is registered.
+  */
+ static unsigned long mc_group_start = 0x3 | BIT(GENL_ID_CTRL) |
+ 				      BIT(GENL_ID_VFS_DQUOT) |
+@@ -1684,7 +1686,7 @@
+ {
+ 	const struct genl_family *family;
+ 	unsigned int id;
+-	int ret = 0;
++	int ret = -ENOENT;
+ 
+ 	down_read(&cb_lock);
+ 
+@@ -1700,6 +1702,7 @@
+ 			continue;
+ 
+ 		grp = &family->mcgrps[i];
++		ret = 0;
+ 		if ((grp->flags & GENL_UNS_ADMIN_PERM) &&
+ 		    !ns_capable(net->user_ns, CAP_NET_ADMIN))
+ 			ret = -EPERM;
+--- a/net/packet/af_packet.c
++++ b/net/packet/af_packet.c
+@@ -2327,6 +2327,7 @@
+ 	unsigned short macoff, hdrlen;
+ 	unsigned int netoff;
+ 	struct sk_buff *copy_skb = NULL;
++	struct virtio_net_hdr vnet_hdr;
+ 	struct timespec64 ts;
+ 	__u32 ts_status;
+ 	bool is_drop_n_account = false;
+@@ -2434,6 +2435,10 @@
+ 			vnet_hdr_sz = 0;
+ 		}
+ 	}
++	if (vnet_hdr_sz &&
++	    virtio_net_hdr_from_skb(skb, &vnet_hdr, vio_le(), true, 0))
++		goto drop_n_account_unlocked;
++
+ 	spin_lock(&sk->sk_receive_queue.lock);
+ 	h.raw = packet_current_rx_frame(po, skb,
+ 					TP_STATUS_KERNEL, (macoff+snaplen));
+@@ -2447,16 +2452,9 @@
+ 		__set_bit(slot_id, po->rx_ring.rx_owner_map);
+ 	}
+ 
+-	if (vnet_hdr_sz &&
+-	    virtio_net_hdr_from_skb(skb, h.raw + macoff -
+-				    sizeof(struct virtio_net_hdr),
+-				    vio_le(), true, 0)) {
+-		if (po->tp_version <= TPACKET_V2)
+-			__clear_bit(slot_id, po->rx_ring.rx_owner_map);
+-		else
+-			prb_clear_blk_fill_status(&po->rx_ring);
+-		goto drop_n_account;
+-	}
++	if (vnet_hdr_sz)
++		memcpy(h.raw + macoff - sizeof(vnet_hdr), &vnet_hdr,
++		       sizeof(vnet_hdr));
+ 
+ 	if (po->tp_version <= TPACKET_V2) {
+ 		packet_increment_rx_head(po, &po->rx_ring);
+@@ -2592,6 +2590,7 @@
+ 
+ drop_n_account:
+ 	spin_unlock(&sk->sk_receive_queue.lock);
++drop_n_account_unlocked:
+ 	atomic_inc(&po->tp_drops);
+ 	is_drop_n_account = true;
+ 
+--- a/security/selinux/ss/services.c
++++ b/security/selinux/ss/services.c
+@@ -1560,6 +1560,8 @@
+ 			context.str = NULL;
+ 		}
+ 		context_destroy(&context);
++		/* string_to_context_struct() mutated scontext2, restore it */
++		memcpy(scontext2, scontext, scontext_len);
+ 		goto retry;
+ 	}
+ 	context_destroy(&context);
+@@ -2229,7 +2231,10 @@
+ 		trace_android_rvh_selinux_is_initialized(state);
+ 	}
+ 
+-	/* Free the old policy */
++	/*
++	 * Free the old policy.  The grace period must also precede the AVC
++	 * flush (see avc_compute_av()); do not convert to call_rcu().
++	 */
+ 	synchronize_rcu();
+ 	selinux_policy_free(oldpolicy);
+ 	kfree(load_state->convert_data);
+@@ -3087,7 +3092,9 @@
+ 	/*
+ 	 * Free the conditional portions of the old policydb
+ 	 * that were copied for the new policy, and the oldpolicy
+-	 * structure itself but not what it references.
++	 * structure itself but not what it references.  The grace
++	 * period must also precede the AVC flush (see avc_compute_av());
++	 * do not convert to call_rcu().
+ 	 */
+ 	synchronize_rcu();
+ 	selinux_policy_cond_free(oldpolicy);
