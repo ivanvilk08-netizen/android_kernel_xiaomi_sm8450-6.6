@@ -2,7 +2,7 @@ name: Marble 84 single DTBO package and validation
 on:
   push:
     branches: [work/marble84]
-    paths: ['.github/scripts/prepare_marble84.py', '.github/workflows/marble84-package.yml']
+    paths: ['.github/scripts/prepare_evo84.py', '.github/workflows/marble84-package.yml']
 permissions:
   contents: read
   actions: read
@@ -93,7 +93,7 @@ jobs:
           test "$(uname -m)" = aarch64
           curl -fsSL --retry 4 "https://github.com/$GITHUB_REPOSITORY/releases/download/marble-6.6.165-universal-ports-skyward-r5.4.5.3-kernel-deferred-unmap/Marble-6.6.165-Marble-Universal-Ports-Skyward.zip" -o source.zip
           echo '3ef47d3270cd1545799ebf16fb2590fd43f704c5da9cc616276418a250cf8f8c  source.zip' | sha256sum -c -
-          python3 ../scripts/prepare_marble84.py inputs
+          python3 ../scripts/prepare_evo84.py inputs
           python3 inputs.py
           if ! command -v lz4; then sudo apt-get update -qq && sudo apt-get install -y liblz4-tool; fi
       - name: Check both payloads, dependencies, DTBO and Skyward
@@ -116,7 +116,7 @@ jobs:
           set -euo pipefail
           mv build68.zip ../entry68/input.zip
           cd ../entry68
-          python3 ../scripts/prepare_marble84.py launcher
+          python3 ../scripts/prepare_evo84.py launcher
           cp ../scripts/fit75.py .
           python3 fit75.py launcher
           python3 rebuild.py --prepare
@@ -127,10 +127,10 @@ jobs:
           python3 rebuild.py
           mv Marble68r1.zip ../recovery68r2/
           cd ../recovery68r2
-          python3 ../scripts/prepare_marble84.py stage
+          python3 ../scripts/prepare_evo84.py stage
           python3 build.py
           cp ../marble69/os3.py .
-          python3 ../scripts/prepare_marble84.py vendor
+          python3 ../scripts/prepare_evo84.py vendor
           cp ../scripts/fit75.py .
           bash ../scripts/reader75.sh ../scripts/read75.c
           sed -i 's/Marble 75:/Marble 84:/g' fit75.py
@@ -231,7 +231,7 @@ jobs:
 
           [EvoX kernel](https://github.com/Evolution-X-Devices/kernel_xiaomi_sm8450/tree/964348b15c07c1619c63179d498f146d6d443429) · [Driver sources](https://github.com/Evolution-X-Devices/kernel_xiaomi_sm8450-modules/tree/6d7431efb8a676710e42f44f5c23652be9308abc) · [Device tree sources](https://github.com/Evolution-X-Devices/kernel_xiaomi_sm8450-devicetrees/tree/df72d9ecda1764dfdacd84ef5049da31447ef248)
 
-          The driver ABI changed in 2,314 CRCs and four new GPU imports. Only install the complete matching ZIP. Do not mix modules or boot images from other builds. Use a full restore for rollback.
+          The driver ABI changed in 2,315 CRCs and four new GPU imports. Only install the complete matching ZIP. Do not mix modules or boot images from other builds. Use a full restore for rollback.
 
           Skyward 0.6.1 uses signed modules from the selected kernel in both Recovery and Fastboot. Dependency lists are rebuilt from those modules. Retains the USB PHY and role switch startup ordering from 81. OTG remains untested on hardware.
 
