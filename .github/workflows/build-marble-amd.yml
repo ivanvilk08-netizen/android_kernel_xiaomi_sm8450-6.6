@@ -1,9 +1,9 @@
-name: Marble 81 USB, UFS and CPU policy kernel build
+name: Marble 82 Linux 6.6.166 kernel build
 # Source overlays are verified using Git blob SHA-1 (header + bytes).
 
 on:
   push:
-    branches: [work/marble81]
+    branches: [work/marble82]
     paths:
       - ".github/marble74-src/**"
       - ".github/marble73-src/**"
@@ -91,6 +91,28 @@ jobs:
         run: |
           set -euo pipefail
           python3 ../.github/scripts/apply_amd_marble_overlay.py --amd .
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          p=Path('config/upstream-lock.json')
+          lock=json.loads(p.read_text())
+          assert lock['kernel_release']=='6.6.165-4k-marble-r1'
+          lock['kernel_release']='6.6.166-4k-marble-r1'
+          lock['stable82']=dict(tag='v6.6.166',commit='92d8838b168bf8ed26c1ac4cc2704287f121cb75',merged_tree='4597029a8e8e2f53fe96194c0b5c57c1510a7e37')
+          p.write_text(json.dumps(lock,indent=2)+'\n')
+          p=Path('ci/marble-sources.sh')
+          s=p.read_text()
+          a="grep -qx 'SUBLEVEL = 165' src/Makefile"
+          assert s.count(a)==1
+          p.write_text(s.replace(a,a+'''
+          bash "$GITHUB_WORKSPACE/.github/scripts/stable82.sh"
+          test "$(git -C src write-tree)" = 4597029a8e8e2f53fe96194c0b5c57c1510a7e37
+          '''.rstrip()))
+          p=Path('ci/marble_kmi.py')
+          s=p.read_text()
+          assert s.count('6.6.165-4k-marble-r1')==1
+          p.write_text(s.replace('6.6.165-4k-marble-r1','6.6.166-4k-marble-r1'))
+          PY
           git diff --check
           git diff -- config/upstream-lock.json ci/marble-sources.sh
 
@@ -331,7 +353,7 @@ jobs:
       - name: Upload Image, modules, certificate and KMI report
         uses: actions/upload-artifact@v4
         with:
-          name: marble66-165-${{ matrix.variant }}-${{ github.sha }}
+          name: marble66-166-${{ matrix.variant }}-${{ github.sha }}
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
