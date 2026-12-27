@@ -29,7 +29,7 @@ Subject: display: sde: Harden DRM atomic brightness kickoff and video engine dis
 @@ -1006,7 +1006,8 @@ static int _sde_connector_update_dirty_properties(
  	struct sde_connector *c_conn;
  	struct sde_connector_state *c_state;
- 	int idx;
+ 	int idx, lp_rc = 0;
 -	u32 b_lvl;
 +	bool bl_dirty = false;
 +	u32 b_lvl = 0;
@@ -60,26 +60,6 @@ Subject: display: sde: Harden DRM atomic brightness kickoff and video engine dis
  	/* if colorspace needs to be updated do it first */
  	if (c_conn->colorspace_updated) {
  		c_conn->colorspace_updated = false;
-@@ -1116,7 +1125,7 @@ int sde_connector_pre_kickoff(struct drm_connector *connector, bool force_update
- 	}
- 
- 	if (!c_conn->ops.pre_kickoff)
--		return 0;
-+		goto end;
- 
- 	params.rois = &c_state->rois;
- 	params.hdr_meta = &c_state->hdr_meta;
-@@ -1125,9 +1134,9 @@ int sde_connector_pre_kickoff(struct drm_connector *connector, bool force_update
- 
- 	rc = c_conn->ops.pre_kickoff(connector, c_conn->display, &params, force_update_dsi_clocks);
- 
-+end:
- 	if (c_conn->connector_type == DRM_MODE_CONNECTOR_DSI)
- 		display->queue_cmd_waits = false;
--end:
- 	return rc;
- }
- 
 @@ -3420,9 +3429,10 @@ static int _sde_connector_install_properties(struct drm_device *dev,
  	if (connector_type == DRM_MODE_CONNECTOR_DSI) {
  		dsi_display = (struct dsi_display *)(display);
@@ -348,8 +328,8 @@ Subject: display-drivers: sde: Use backlight_update_status in cooling callback
 --- a/qcom/opensource/display-drivers/msm/sde/sde_connector.c
 +++ b/qcom/opensource/display-drivers/msm/sde/sde_connector.c
 @@ -213,7 +213,7 @@ static int sde_backlight_cooling_cb(struct notifier_block *nb,
- 	SDE_DEBUG("bl: thermal max brightness cap:%lu\n", val);
- 	c_conn->thermal_max_brightness = val;
+ 	WRITE_ONCE(c_conn->thermal_max_brightness, val);
+ 	sde_marble_aod_sync_thermal(c_conn);
  
 -	sde_backlight_device_update_status(bd);
 +	backlight_update_status(bd);
