@@ -1,0 +1,27 @@
+name: Marble 84 source comparison
+on:
+  push:
+    branches: [work/marble84]
+    paths: [.github/workflows/review84.yml]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: tgiraud2007/android_kernel_xiaomi_sm8450-6.6
+          ref: c72ebbe810d4acf485954bddc274bd88a1bfb2ed
+          fetch-depth: 9
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          git log --oneline -8
+          git fetch --depth=1 origin 828187e31c110a2b29df6927cf7e07aaaf287242
+          git diff --shortstat FETCH_HEAD HEAD~7
+          git diff --name-status FETCH_HEAD HEAD~7 | sed -n '1,70p'
+          git rev-parse HEAD~6^{tree}
+          git diff --shortstat FETCH_HEAD HEAD~6
+          git diff --name-status FETCH_HEAD HEAD~6 | grep -E 'walt|haptic|mtdoops|rt.c|arch/arm64/configs' | head -40 || :
+          git diff --stat HEAD~6 HEAD
