@@ -262,7 +262,9 @@ jobs:
           python3 ../scripts/check75.py "$PACKAGE_ZIP"
           sed -i "s/==(60,120,90,30)/==((60,120,90,30) if native else (60,120,90))/" ../scripts/dtcheck84.py
           python3 ../scripts/dtcheck84.py "$PACKAGE_ZIP"
-          python3 -u test_os3.py
+          unzip -oq "$PACKAGE_ZIP" 'stage/*' -d trial
+          cmp trial/stage/stage.py <(unzip -p "$PACKAGE_ZIP" stage/stage.py)
+          PYTHONPYCACHEPREFIX="$(mktemp -d)" python3 -u test_os3.py
           python3 rollback.py
           unzip -tq "$PACKAGE_ZIP"
           sha256sum "$PACKAGE_ZIP" | tee SHA256SUMS
