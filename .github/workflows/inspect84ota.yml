@@ -1,0 +1,33 @@
+name: Inspect AMD recovery
+on:
+  push:
+    branches: [work/marble84-ota4]
+    paths: [.github/workflows/inspect84ota.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/AMD178B/skyward/releases?per_page=3' --jq '.[]|[.tag_name, (.assets[]|[.name,.size,.digest])]'
+          gh release download marble-v0.6.1-ota4 -R AMD178B/skyward -p '*.img'
+          sha256sum *.img
+          which lz4 || sudo apt-get install -y lz4
+          python3 - <<'PY'
+          from pathlib import Path
+          import collections
+          exec(Path('.github/scripts/sky82.py').read_text().split('path=Path(sys.argv[1])')[0])
+          for path in Path('.').glob('*.img'):
+           full=path.read_bytes()
+           print(path,len(full),full[:44],full[-64:],struct.unpack_from('>QQQ',full,len(full)-52),full[4096:4104])
+           r=ramdisk(full);a,e=locate(r); print(tomllib.loads(r[a:e].decode())['modules'])
+           print(collections.Counter(n.rsplit('/',1)[0] for n,p,a,b,e in records(r) if n.endswith('.ko')))
+           print([n for n,p,a,b,e in records(r) if n.endswith('modules.dep')])
+          PY
