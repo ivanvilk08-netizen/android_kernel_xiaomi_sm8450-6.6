@@ -1,0 +1,19 @@
+name: Check Marble 86 download
+on:
+  push:
+    branches: [work/marble84-ota4]
+    paths: [.github/workflows/check86download.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify published release and anonymous download
+        run: |
+          tag=marble-6.6.166-86-evox-hyperos-ota4
+          GH_TOKEN=${{ github.token }} gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > result.json
+          jq '{html_url,prerelease,draft,assets:[.assets[]|{browser_download_url,size,digest}]}' result.json
+          url=$(jq -er '.assets[]|select(.name=="Marble-6.6.166-86-EvoX-HyperOS-OTA4.zip")|.browser_download_url' result.json)
+          curl -fsSL --retry 2 -o test.zip -w 'Anonymous HTTP %{http_code}\n' "$url"
+          echo "96ae3c5baf3b38e6552400a69ca3594f91143e2b7a877ad7a6adca48fbb29496  test.zip" | sha256sum -c
