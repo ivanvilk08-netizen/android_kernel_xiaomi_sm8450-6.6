@@ -1,0 +1,80 @@
+name: Marble EvoX display R2
+on:
+  push:
+    branches: [work/marble84-ota4]
+    paths: [.github/workflows/evo84r2.yml, .github/scripts/evo84r2.py]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Compare verified releases
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download marble-6.6.166-83-skyward -p 'Marble*.zip' -O 83.zip
+          gh release download marble-6.6.166-84-skyward-ota4 -p 'Marble*.zip' -O 84.zip
+          echo "5273c181433bf5e7c7a5d735f75206ea6b8916807ab8c48d7d3229ad7c2a4500  83.zip" | sha256sum -c
+          echo "bcf17ab51aead868781f674d922d3b0ca02c801c08ccba659cacc5a59dbf107b  84.zip" | sha256sum -c
+          which fdtoverlay || (sudo apt-get install -y device-tree-compiler || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler))
+      - uses: actions/checkout@v4
+        with:
+          repository: Evolution-X-Devices/kernel_xiaomi_sm8450-devicetrees
+          ref: df72d9ecda1764dfdacd84ef5049da31447ef248
+          path: evo-dts
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Evolution-X-Devices/kernel_xiaomi_sm8450
+          ref: 964348b15c07c1619c63179d498f146d6d443429
+          path: evo-headers
+          sparse-checkout: |
+            include
+            scripts/dtc/include-prefixes
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Evolution-X-Devices/kernel_xiaomi_sm8450-modules
+          ref: 6d7431efb8a676710e42f44f5c23652be9308abc
+          path: evo-mods
+          persist-credentials: false
+      - name: Compile EvoX Ukee base and Marble PM8008 overlay
+        working-directory: .
+        run: |
+          set -euo pipefail
+          command -v dtc || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
+          extra=()
+          while read -r dir; do extra+=(-I "$(dirname "$dir")" -I "$dir"); done < <(find evo-mods evo-dts evo-headers -type d \( -name dt-bindings -o -name bindings -o -name include \) | sort)
+          find evo-mods evo-dts -name 'qcom,audio-ext-clk.h'
+          cape=evo-dts/qcom/cape-thermal.dtsi
+          grep -Fq 'qcom,freq-tbl = < 2092000 >;' "$cape"
+          grep -Fq 'qcom,freq-table = <&thermal_ddr_freq_table>;' "$cape"
+          sed -i 's/qcom,freq-table = <\&thermal_ddr_freq_table>;/qcom,freq-table = <2092000>;/' "$cape"
+          panel=evo-dts/qcom/display/display/marble-sde-display-mtp.dtsi
+          test "$(grep -c 'qcom,mdss-brightness-max-level = <4095>;' "$panel")" = 2
+          sed -i '/qcom,mdss-brightness-max-level = <4095>;/a\        mi,panel-on-dimming-delay = <120>;' "$panel"
+          git -C evo-mods grep -nE 'nolp-command-update|fps-gamma-post-kickoff|dfps-hfp-fps|disable-dimming-bl|NOLP.*UPDATE|UPDATE.*NOLP' -- '*.c' '*.h' | head -40 || true
+          python3 .github/scripts/evo84r2.py patch
+          git -C evo-dts diff --check
+          git -C evo-dts diff > Marble-84-EvoX-R2.patch
+          for part in ukee marble-sm7475-pm8008-overlay; do
+            cpp -nostdinc "${extra[@]}" -I evo-dts -I evo-dts/qcom -I evo-headers/include -I evo-headers/scripts/dtc/include-prefixes -undef -D__DTS__ -x assembler-with-cpp "evo-dts/qcom/$part.dts" > "$part.pre"
+            dtc -q -@ -I dts -O dtb -o "$part.bin" "$part.pre"
+          done
+          fdtoverlay -i ukee.bin -o merged.bin marble-sm7475-pm8008-overlay.bin
+          sha256sum *.bin
+      - name: Validate merged nodes and ZIP
+        run: python3 -u .github/scripts/evo84r2.py Marble-6.6.166-84-EvoX-R2-OTA4.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: display
+          compression-level: 0
+          path: |
+            Marble-6.6.166-84-EvoX-R2-OTA4.zip
+            Marble-84-EvoX-R2.patch
