@@ -1,4 +1,4 @@
-"""One panel-specific flag, no changes to timing, IRQ, voltages or DSI commands."""
+"""Native AOD flag and GPU BCL ordering. Preserve IRQ, voltages and DSI commands."""
 import ast, hashlib, json, struct, sys, tempfile, zipfile
 from pathlib import Path
 import one79 as one
@@ -30,10 +30,58 @@ def edit(f,undo=False):
     h[9]+=12*sign
     return struct.pack('>10I',*h)+out[40:]
 
+# Adapt the level-2 correction from tgiraud2007 device tree d8552c9681321f4dc45a013cc74fff7e9f9c12bd.
+# Retain the stricter AMD levels 0/1 (2 and 4). Never raise a power cap.
+def bcl(blob, undo=False):
+    t=props(blob)
+    out=bytearray(blob)
+    for rail,chip in [('vbat','b'),('vph','c')]:
+        path=f'/fragment@43/__overlay__/pm8350{chip}-bcl-lvl2/cooling-maps/{rail}_gpu2'
+        pos,value=t[path]['cooling-device']
+        old=(3,3)
+        new=(4,0xffffffff)
+        if undo: old,new=new,old
+        assert num(value)==(0xffffffff,*old)
+        struct.pack_into('>II',out,pos+4,*new)
+    return bytes(out)
+
+def check_merged(base,overlay):
+    import subprocess
+    parts=[]
+    off=0
+    while off<len(base):
+        i=base.find(bytes.fromhex('d00dfeed'),off)
+        if i<0:break
+        size=num(base[i+4:i+8])[0]
+        assert 40<=size<=len(base)-i
+        off=i+size
+        part=base[i:off]
+        if num(props(part)['']['qcom,msm-id'][1])==(591,65536):
+            parts.append(part)
+    part,=parts
+    with tempfile.TemporaryDirectory() as d:
+        p=Path(d)
+        (p/'base').write_bytes(part)
+        (p/'overlay').write_bytes(overlay)
+        subprocess.run(['fdtoverlay','-i','base','-o','merged','overlay'],cwd=d,check=True)
+        t=props((p/'merged').read_bytes())
+    gpu='/soc/qcom,kgsl-3d0@3d00000'
+    ident=num(t[gpu]['phandle'][1])[0]
+    for i,mhz in enumerate([580,515,439,364,324,285,220]):
+        n=t[gpu+f'/qcom,gpu-pwrlevels/qcom,gpu-pwrlevel@{i}']
+        assert num(n['qcom,gpu-freq'][1])==(mhz*1000000,)
+    for rail,chip in [('vbat','b'),('vph','c')]:
+        for i,bounds in enumerate([(2,2),(4,4),(4,0xffffffff)]):
+            path=f'/soc/thermal-zones/pm8350{chip}-bcl-lvl{i}/cooling-maps/{rail}_gpu{i}'
+            assert num(t[path]['cooling-device'][1])==(ident,*bounds)
+    target,=[k for k,v in t.items() if KEY in v]
+    assert target.endswith('m16t_36_0d_0b_dsc_vid') and num(t[target]['mi,doze-cmd-fps'][1])==(30,)
+    print('Merged BCL and native panel verified',sha(part))
+
 def upgrade(raw):
     assert sha(raw)==BASE and len(raw)==259207
-    f=edit(raw[64:])
-    assert edit(f,True)==raw[64:]
+    f=bcl(edit(raw[64:]))
+    assert edit(bcl(f,True),True)==raw[64:]
     check(f,2)
     header=bytearray(raw[:64])
     struct.pack_into('>I',header,4,len(f)+64)
@@ -76,12 +124,17 @@ def verify(path):
         for prefix,page in zip(one.prefixes,(2048,4096)):
             dtb=ref.read(prefix+'dtb')
             assert z.read(prefix+'dtb')==dtb
+            check_merged(dtb,new[64:])
             for data in (raw,new):
                 table=one.table(data,page)
                 f.write_bytes(table)
                 assert ns['validate_profile_source']({'dtbo':f},z,prefix,sha(dtb))==prefix
                 f.write_bytes(table[:-1]+bytes([table[-1]^1]))
                 assert ns['validate_profile_source']({'dtbo':f},z,prefix,sha(dtb))==''
+        import io
+        for variant in ('rootless','nova'):
+            with zipfile.ZipFile(io.BytesIO(z.read('payload/'+variant+'/components.zip'))) as c:
+                check_merged(c.read(json.loads(c.read('recipe.json'))['vendor_boot']['dtb']),new[64:])
         print('Verified 88 upgrade, 89 reinstall, 2K/4K tamper rejection and reversible single-panel DTBO',sha(new))
 
 if __name__=='__main__':
