@@ -1,0 +1,47 @@
+name: Marble 89 baseline DT and BCL audit
+on:
+  push:
+    branches: [work/marble89-amd]
+    paths: ['.github/workflows/marble89-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download marble-6.6.166-88-amd-hyperos-ota4 -R "$GITHUB_REPOSITORY" -p 'Marble-6.6.166-88-AMD-HyperOS-OTA4.zip' -O base88.zip
+          echo 'be0613221d6f25e3ec38551436c27c038c0d25d074793d6e8a161af2b0228d48  base88.zip' | sha256sum -c -
+          command -v fdtoverlay || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
+          PYTHONPATH=.github/scripts python3 - <<'PY'
+          from dt89 import *
+          import subprocess
+          z=zipfile.ZipFile('base88.zip')
+          raw=z.read(one.member)
+          new=upgrade(raw)
+          base=z.read(one.prefixes[0]+'dtb')
+          print('base bytes',len(base),'overlay',len(new),sha(new))
+          i=0
+          while i<len(base):
+              i=base.find(bytes.fromhex('d00dfeed'),i)
+              if i<0:break
+              size=num(base[i+4:i+8])[0]
+              f=base[i:i+size];i+=size
+              if num(props(f)['']['qcom,msm-id'][1])==(591,65536):Path('base.dtb').write_bytes(f)
+          for name,blob in [('original',raw[64:]),('edited',new[64:])]:
+              Path('overlay').write_bytes(blob)
+              subprocess.run(['fdtoverlay','-i','base.dtb','-o',name,'overlay'],check=True)
+              one.merge(base,blob,2)
+          for name in ['overlay','base.dtb','edited']:
+              for path,node in props(Path(name).read_bytes()).items():
+                  if ('vbat_gpu' in path or 'vph_gpu' in path) and 'cooling-device' in node:
+                      print(name,path,num(node['cooling-device'][1]))
+                  if 'qcom,gpu-freq' in node: print(name,path,num(node['qcom,gpu-freq'][1]))
+          PY
