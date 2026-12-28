@@ -1,0 +1,51 @@
+name: Compare verified 82 and EvoX 85
+on:
+  push:
+    branches: [work/marble84-ota4]
+    paths: [.github/workflows/compare86.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download marble-6.6.166-82-skyward -p 'Marble*.zip' -O 82.zip
+          gh release download marble-6.6.166-85-evox-hyperos-ota4 -p 'Marble*.zip' -O 85.zip
+          echo "056e84317d3abc645b4512b70dabbc8646dd4ab4ea068f93e74089423d121e18  82.zip" | sha256sum -c
+          echo "a9d686aa9b87d608c8f636b69e4b059b1be563afc54edcd1227d06c7fc8d6d6a  85.zip" | sha256sum -c
+          python3 - <<'PY'
+          from pathlib import Path
+          exec(Path('.github/scripts/sky82.py').read_text().split('path=Path(sys.argv[1])')[0])
+          exec(Path('.github/scripts/code84.py').read_text().split("for v in ('rootless','nova'):")[0])
+          for n in ('82','85'):
+           z=zipfile.ZipFile(n+'.zip')
+           print(n,[(p,sha(z.read(p))) for p in z.namelist() if p.endswith(('/dtb','.dtbo'))])
+           print('firmware', [p for p in z.namelist() if 'goodix' in p.lower()][:12])
+           r=ramdisk(z.read(member+'-nova'))
+           print('recovery firmware', [p for p,*_ in records(r) if 'goodix' in p.lower() and not p.endswith('.ko')])
+           for v in ('rootless','nova'):
+            b=z.read('kernels/'+v)
+            if b[:2]==bytes.fromhex('1f8b'): b=zlib.decompress(b,31)
+            elif b[:4] in (bytes.fromhex('02214c18'),bytes.fromhex('04224d18')): b=run('lz4','-dc',data=b)
+            Path(n+v).write_bytes(zlib.decompress(b[b.index(b'IKCFG_ST')+8:],31))
+            mods=modules(z,v)
+            print(n,v,len(mods))
+            if v=='nova':
+             for name,x in mods.items():
+              if name in ['goodix_ts','msm_drm','xiaomi_touch']:
+               print(name,[k for k in ['mi,dfps-hfp-fps','mi,disable-dimming-bl','mi,doze-dbv-cache','mi,panel-on-dimming-delay','mi,doze-cmd-fps','qcom,mdss-dsi-nolp-command-update'] if k.encode() in x])
+               print('build-id matches log',bytes.fromhex('860123723c98bfafe5bcdf8546507c73b078c118') in x)
+          for v in ('rootless','nova'):
+           x,y=[extract(n+'.zip',v) for n in ('82','85')]
+           diff=sorted(k for k in x if x[k]!=y.get(k))
+           print(v,len(diff),diff[:35])
+          PY
+          for v in nova rootless; do diff -U0 82$v 85$v | head -32 || true; done
