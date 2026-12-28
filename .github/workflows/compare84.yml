@@ -1,7 +1,7 @@
-name: Compare EvoX and HyperOS 4 build inputs
+name: Compare Marble packages and recovery entry points
 on:
   push:
-    branches: [work/marble84]
+    branches: [work/marble84-ota4]
     paths: [.github/workflows/compare84.yml]
 permissions:
   contents: read
@@ -9,42 +9,33 @@ jobs:
   compare:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: .github
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: AMD178B/Marble-6.6-Porting
-          ref: 6f8cff6878d021a70ec225a44e0b7a9099f859c5
-          path: amd
-          persist-credentials: false
-      - run: |
-          set -euo pipefail
-          root="$PWD"
-          export GITHUB_WORKSPACE="$PWD/amd"
-          cd amd
-          sed '/^grep -qx .*SUBLEVEL/q' ci/marble-sources.sh > audit.sh
-          bash audit.sh
-          bash "$root/.github/scripts/stable82.sh"
-          cd "$RUNNER_TEMP/marble"
-          for spec in src:964348b15c07c1619c63179d498f146d6d443429:core modules:6d7431efb8a676710e42f44f5c23652be9308abc:modules; do
-            IFS=: read -r d rev k <<<"$spec"
-            r=kernel_xiaomi_sm8450
-            if [ "$d" = modules ]; then r="$r-modules"; fi
-            git -C "$d" fetch --no-tags --depth=1 "https://github.com/Evolution-X-Devices/$r" "$rev"
-            git -C "$d" diff --cached --shortstat FETCH_HEAD
-            git -C "$d" diff --cached --name-only FETCH_HEAD > "$k.list"
-            echo "CHANGED $k"
-            grep -vE '(drivers/kernelsu|KernelSU|^android/|^Documentation/|^tools/)' "$k.list" | sed -n '1,150p'
-            git -C "$d" reset --hard "$rev"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh api "repos/$GH_REPO/releases?per_page=40" --jq '.[]|select(.tag_name|test("-(82|83|84)")) | [.tag_name,.assets[].name]'
+          git clone -q https://github.com/AMD178B/skyward.git
+          cd skyward
+          git checkout -q 1928eadf9fd97e4f5fc509846591768d7951960d
+          git grep -nE 'keep:|keep_recovery|\.keep\b|KeepRecovery' -- crates/skyward-ui/src crates/skyward/src | head -60
+          cd ..
+          for n in 82 83 84; do
+            tag=$(gh api "repos/$GH_REPO/releases?per_page=40" --jq ".[].tag_name" | grep -- "-$n-" | head -1)
+            if [ -n "$tag" ]; then gh release download "$tag" -p 'Marble*.zip' -O "$n.zip"; fi
           done
-          for p in "$GITHUB_WORKSPACE"/patches/{kernel/{ufs-resume,seccomp-detached-filter,marble-fp,marble-millet,icc-debugfs,marble-minet},thinlto/{kernel,mihw-memlat}}.patch "$root/patches/kernel/walt-input-qos.patch"; do
-            echo "CHECK $p"
-            git -C src apply --check --exclude='KernelSU/*' "$p" || :
-          done
-          for p in "$GITHUB_WORKSPACE"/patches/{drivers/0001-0002-group-e.mbox,thinlto/drivers.patch};do
-            echo "CHECK $p"
-            git -C modules apply --check "$p" || :
-          done
-          grep -nE 'CONFIG_|marble' src/arch/arm64/configs/vendor/xiaomi/marble.config || :
+          python3 - <<'PY'
+          import zipfile,glob,hashlib,struct,subprocess
+          for p in sorted(glob.glob('*.zip')):
+           z=zipfile.ZipFile(p)
+           print(p)
+           for i in z.namelist():
+            if i.startswith(('META-INF/','recovery/')) or i.endswith(('install.sh','stage.py','update-binary')):
+             b=z.read(i); print(i,len(b),hashlib.sha256(b).hexdigest()[:16])
+             if b.startswith(b'ANDROID!'):
+              n=struct.unpack_from('<I',b,12)[0]; x=b[4096:4096+n];j=4;ls=[]
+              while j<len(x):
+               l=struct.unpack_from('<I',x,j)[0];ls.append(l);j+=4+l
+              print('largest',max(ls),'end',j-len(x))
+             if i.endswith(('stage.py','install.sh')):open(p+i.split('/')[-1],'wb').write(b)
+          PY
+          for s in install.sh stage.py; do if test -f "83.zip$s"; then diff -u "83.zip$s" "84.zip$s" | head -55 || true; fi; done
