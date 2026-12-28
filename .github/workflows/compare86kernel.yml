@@ -1,0 +1,32 @@
+name: Compare pinned 82 kernel and EvoX for HyperOS
+on:
+  push:
+    branches: [work/marble84-ota4]
+    paths: [.github/workflows/compare86kernel.yml]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/marble/src"
+          cd "$RUNNER_TEMP/marble"
+          git init -q src
+          git -C src fetch --depth=1 -q https://github.com/tgiraud2007/android_kernel_xiaomi_sm8450-6.6.git 828187e31c110a2b29df6927cf7e07aaaf287242
+          git -C src checkout --detach -q FETCH_HEAD
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/AMD178B/Marble-6.6-Porting/6f8cff6878d021a70ec225a44e0b7a9099f859c5/patches/kernel/stable-6.6.165.patch -o stable165.patch
+          git -C src apply --index ../stable165.patch
+          bash "$GITHUB_WORKSPACE/.github/scripts/stable82.sh"
+          cd src
+          test "$(git write-tree)" = 5a9c79c5f07c7fd947d724eb718d48ddc1c40aa8
+          git fetch -q --depth=1 https://github.com/Evolution-X-Devices/kernel_xiaomi_sm8450.git 964348b15c07c1619c63179d498f146d6d443429
+          git diff --no-renames --name-only 5a9c79c5f07c7fd947d724eb718d48ddc1c40aa8 FETCH_HEAD > ../delta
+          wc -l ../delta
+          cut -d/ -f1,2 ../delta | sort | uniq -c | sort -rn | head -40 || :
+          grep -E '^(fs/|security/|drivers/android|init/|kernel/sched/|drivers/soc/qcom|mm/|include/linux/(sched|fs|mm)|block/)' ../delta | head -90 || :
