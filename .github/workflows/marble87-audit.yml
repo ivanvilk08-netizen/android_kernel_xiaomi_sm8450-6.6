@@ -1,0 +1,32 @@
+name: Marble 87 compare 83 and 86 device trees
+on:
+  push:
+    branches: [work/marble87-hyperos]
+    paths: ['.github/workflows/marble87-audit.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: .github/recovery68r2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Fetch original releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download marble-6.6.166-83-skyward -R "$GITHUB_REPOSITORY" -p 'Marble-6.6.166-83-Skyward.zip' -O base83.zip
+          gh release download marble-6.6.166-86-evox-hyperos-ota4 -R "$GITHUB_REPOSITORY" -p 'Marble-6.6.166-86-EvoX-HyperOS-OTA4.zip' -O base86.zip
+          echo '96ae3c5baf3b38e6552400a69ca3594f91143e2b7a877ad7a6adca48fbb29496  base86.zip' | sha256sum -c -
+          sha256sum base83.zip
+          for f in base83.zip base86.zip; do
+            unzip -p "$f" stage/stage.py | grep -inE 'dtb|preserv.*vendor_boot'
+            unzip -p "$f" profiles/hypert-os406-marble/profile.json | jq 'keys,.trees'
+            unzip -p "$f" profile.json | jq 'keys,.marble_dtbo'
+            unzip -p "$f" profiles/hypert-os406-marble/dtb | sha256sum
+            unzip -p "$f" hardware/marble.dtbo | sha256sum
+          done
