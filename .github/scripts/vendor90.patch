@@ -1,0 +1,301 @@
+From 859dd89fd624626cfb1cc0e619d164560679e23c
+Subject: asoc: lpass-cdc-tx-macro: Prevent headset bounce from saving muted volume
+--- a/qcom/opensource/audio-kernel/asoc/codecs/lpass-cdc/lpass-cdc-tx-macro.c
++++ b/qcom/opensource/audio-kernel/asoc/codecs/lpass-cdc/lpass-cdc-tx-macro.c
+@@ -132,12 +132,14 @@ struct lpass_cdc_tx_macro_priv {
+ 	bool dapm_mclk_enable;
+ 	struct mutex mclk_lock;
+ 	struct mutex wlock;
++	struct mutex hs_mute_lock;
+ 	struct snd_soc_component *component;
+ 	struct hpf_work tx_hpf_work[NUM_DECIMATORS];
+ 	struct tx_mute_work tx_mute_dwork[NUM_DECIMATORS];
+ 	struct delayed_work tx_hs_unmute_dwork;
+ 	u16 dmic_clk_div;
+ 	u16 reg_before_mute;
++	bool hs_muted;
+ 	u32 version;
+ 	unsigned long active_ch_mask[LPASS_CDC_TX_MACRO_MAX_DAIS];
+ 	unsigned long active_ch_cnt[LPASS_CDC_TX_MACRO_MAX_DAIS];
+@@ -676,9 +678,14 @@ static void tx_macro_hs_unmute_dwork(struct work_struct *work)
+ 		container_of(delayed_work, struct lpass_cdc_tx_macro_priv,
+ 			     tx_hs_unmute_dwork);
+ 	component = lpass_cdc_tx_priv->component;
+-	snd_soc_component_update_bits(component, LPASS_CDC_TX0_TX_VOL_CTL, 0xff,
+-				      lpass_cdc_tx_priv->reg_before_mute);
++	mutex_lock(&lpass_cdc_tx_priv->hs_mute_lock);
++	if (lpass_cdc_tx_priv->hs_muted) {
++		snd_soc_component_update_bits(component, LPASS_CDC_TX0_TX_VOL_CTL, 0xff,
++					      lpass_cdc_tx_priv->reg_before_mute);
++		lpass_cdc_tx_priv->hs_muted = false;
++	}
+ 	reg_val = snd_soc_component_read(component, LPASS_CDC_TX0_TX_VOL_CTL);
++	mutex_unlock(&lpass_cdc_tx_priv->hs_mute_lock);
+ 	dev_info(lpass_cdc_tx_priv->dev,
+ 		 "%s: the reg value after unmute is: %#x \n", __func__,
+ 		 reg_val);
+@@ -693,17 +700,23 @@ void lpass_cdc_tx_macro_mute_hs(void)
+ 		return;
+ 
+ 	component = g_lpass_cdc_tx_priv->component;
+-	g_lpass_cdc_tx_priv->reg_before_mute =
+-		snd_soc_component_read(component, LPASS_CDC_TX0_TX_VOL_CTL);
+-	dev_info(component->dev, "%s: the reg value before mute is: %#x \n",
+-		 __func__, g_lpass_cdc_tx_priv->reg_before_mute);
++	cancel_delayed_work_sync(&g_lpass_cdc_tx_priv->tx_hs_unmute_dwork);
++	mutex_lock(&g_lpass_cdc_tx_priv->hs_mute_lock);
++	if (!g_lpass_cdc_tx_priv->hs_muted) {
++		g_lpass_cdc_tx_priv->reg_before_mute =
++			snd_soc_component_read(component, LPASS_CDC_TX0_TX_VOL_CTL);
++		g_lpass_cdc_tx_priv->hs_muted = true;
++		dev_info(component->dev, "%s: the reg value before mute is: %#x \n",
++			 __func__, g_lpass_cdc_tx_priv->reg_before_mute);
++	}
+ 	snd_soc_component_update_bits(component, LPASS_CDC_TX0_TX_VOL_CTL, 0xff,
+ 				      0xac);
+ 	reg_val = snd_soc_component_read(component, LPASS_CDC_TX0_TX_VOL_CTL);
+-	dev_info(component->dev, "%s: the reg value after mute is: %#x \n",
+-		 __func__, reg_val);
+ 	schedule_delayed_work(&g_lpass_cdc_tx_priv->tx_hs_unmute_dwork,
+ 			      msecs_to_jiffies(tx_unmute_delay));
++	mutex_unlock(&g_lpass_cdc_tx_priv->hs_mute_lock);
++	dev_info(component->dev, "%s: the reg value after mute is: %#x \n",
++		 __func__, reg_val);
+ 	return;
+ }
+ EXPORT_SYMBOL(lpass_cdc_tx_macro_mute_hs);
+@@ -2139,6 +2152,7 @@ static int lpass_cdc_tx_macro_probe(struct platform_device *pdev)
+ 
+ 	mutex_init(&tx_priv->mclk_lock);
+ 	mutex_init(&tx_priv->wlock);
++	mutex_init(&tx_priv->hs_mute_lock);
+ 	lpass_cdc_tx_macro_init_ops(&ops, tx_io_base);
+ 	ops.clk_id_req = TX_CORE_CLK;
+ 	ops.default_clk_id = TX_CORE_CLK;
+@@ -2158,6 +2172,7 @@ static int lpass_cdc_tx_macro_probe(struct platform_device *pdev)
+ err_reg_macro:
+ 	mutex_destroy(&tx_priv->mclk_lock);
+ 	mutex_destroy(&tx_priv->wlock);
++	mutex_destroy(&tx_priv->hs_mute_lock);
+ 	return ret;
+ }
+ 
+@@ -2170,10 +2185,12 @@ static int lpass_cdc_tx_macro_remove(struct platform_device *pdev)
+ 	if (!tx_priv)
+ 		return -EINVAL;
+ 
++	cancel_delayed_work_sync(&tx_priv->tx_hs_unmute_dwork);
+ 	pm_runtime_disable(&pdev->dev);
+ 	pm_runtime_set_suspended(&pdev->dev);
+ 	mutex_destroy(&tx_priv->mclk_lock);
+ 	mutex_destroy(&tx_priv->wlock);
++	mutex_destroy(&tx_priv->hs_mute_lock);
+ 	lpass_cdc_unregister_macro(&pdev->dev, TX_MACRO);
+ 	return 0;
+ }
+From f9a1bf6bbb7042b72db3253d8385f072e8657dc5
+Subject: asoc: lpass-cdc-tx-macro: Guard NULL component and clear global priv on remove
+--- a/qcom/opensource/audio-kernel/asoc/codecs/lpass-cdc/lpass-cdc-tx-macro.c
++++ b/qcom/opensource/audio-kernel/asoc/codecs/lpass-cdc/lpass-cdc-tx-macro.c
+@@ -678,6 +678,8 @@ static void tx_macro_hs_unmute_dwork(struct work_struct *work)
+ 		container_of(delayed_work, struct lpass_cdc_tx_macro_priv,
+ 			     tx_hs_unmute_dwork);
+ 	component = lpass_cdc_tx_priv->component;
++	if (!component)
++		return;
+ 	mutex_lock(&lpass_cdc_tx_priv->hs_mute_lock);
+ 	if (lpass_cdc_tx_priv->hs_muted) {
+ 		snd_soc_component_update_bits(component, LPASS_CDC_TX0_TX_VOL_CTL, 0xff,
+@@ -700,6 +702,8 @@ void lpass_cdc_tx_macro_mute_hs(void)
+ 		return;
+ 
+ 	component = g_lpass_cdc_tx_priv->component;
++	if (!component)
++		return;
+ 	cancel_delayed_work_sync(&g_lpass_cdc_tx_priv->tx_hs_unmute_dwork);
+ 	mutex_lock(&g_lpass_cdc_tx_priv->hs_mute_lock);
+ 	if (!g_lpass_cdc_tx_priv->hs_muted) {
+@@ -2185,6 +2189,8 @@ static int lpass_cdc_tx_macro_remove(struct platform_device *pdev)
+ 	if (!tx_priv)
+ 		return -EINVAL;
+ 
++	if (g_lpass_cdc_tx_priv == tx_priv)
++		g_lpass_cdc_tx_priv = NULL;
+ 	cancel_delayed_work_sync(&tx_priv->tx_hs_unmute_dwork);
+ 	pm_runtime_disable(&pdev->dev);
+ 	pm_runtime_set_suspended(&pdev->dev);
+From 1da40ff18729a04f81fa497cd724896b1ff91ce9
+Subject: audio-kernel: msm_common: Reject out-of-range PCM ids in aud_dev/state
+--- a/qcom/opensource/audio-kernel/asoc/msm_common.c
++++ b/qcom/opensource/audio-kernel/asoc/msm_common.c
+@@ -113,7 +113,7 @@ static ssize_t aud_dev_sysfs_store(struct kobject *kobj,
+ 
+ 	sscanf(buf, "%d %d", &pcm_id, &state);
+ 
+-	if ((pcm_id > pdata->num_aud_devs) || (pcm_id < 0)) {
++	if (pcm_id >= pdata->num_aud_devs) {
+ 		pr_err("%s: invalid pcm id %d \n", __func__, pcm_id);
+ 		goto done;
+ 	}
+From fc19471aaffe6ae952336f4d2b53e5171ca7e8d0
+Subject: audio-kernel: msm_common: Check the aud_dev/state input before using it
+--- a/qcom/opensource/audio-kernel/asoc/msm_common.c
++++ b/qcom/opensource/audio-kernel/asoc/msm_common.c
+@@ -111,7 +111,10 @@ static ssize_t aud_dev_sysfs_store(struct kobject *kobj,
+ 		goto done;
+ 	}
+ 
+-	sscanf(buf, "%d %d", &pcm_id, &state);
++	if (sscanf(buf, "%u %u", &pcm_id, &state) != 2) {
++		pr_err("%s: invalid input\n", __func__);
++		goto done;
++	}
+ 
+ 	if (pcm_id >= pdata->num_aud_devs) {
+ 		pr_err("%s: invalid pcm id %d \n", __func__, pcm_id);
+From 23b85c726213345a8bf80744c17829a820c30ce1
+Subject: audio-kernel: lpass-cdc: Count TX decoders only when their bit changes
+--- a/qcom/opensource/audio-kernel/asoc/codecs/lpass-cdc/lpass-cdc-tx-macro.c
++++ b/qcom/opensource/audio-kernel/asoc/codecs/lpass-cdc/lpass-cdc-tx-macro.c
+@@ -615,12 +615,13 @@ static int lpass_cdc_tx_macro_tx_mixer_put(struct snd_kcontrol *kcontrol,
+ 	if (!lpass_cdc_tx_macro_get_data(component, &tx_dev, &tx_priv, __func__))
+ 		return -EINVAL;
+ 
++	/* Count a decoder only when its bit changes; a repeated write must not move the count. */
+ 	if (enable) {
+-		set_bit(dec_id, &tx_priv->active_ch_mask[dai_id]);
+-		tx_priv->active_ch_cnt[dai_id]++;
++		if (!test_and_set_bit(dec_id, &tx_priv->active_ch_mask[dai_id]))
++			tx_priv->active_ch_cnt[dai_id]++;
+ 	} else {
+-		tx_priv->active_ch_cnt[dai_id]--;
+-		clear_bit(dec_id, &tx_priv->active_ch_mask[dai_id]);
++		if (test_and_clear_bit(dec_id, &tx_priv->active_ch_mask[dai_id]))
++			tx_priv->active_ch_cnt[dai_id]--;
+ 	}
+ 	snd_soc_dapm_mixer_update_power(widget->dapm, kcontrol, enable, update);
+ 
+--- a/qcom/opensource/audio-kernel/asoc/codecs/lpass-cdc/lpass-cdc-va-macro.c
++++ b/qcom/opensource/audio-kernel/asoc/codecs/lpass-cdc/lpass-cdc-va-macro.c
+@@ -1177,12 +1177,13 @@ static int lpass_cdc_va_macro_tx_mixer_put(struct snd_kcontrol *kcontrol,
+ 					 &va_priv, __func__))
+ 		return -EINVAL;
+ 
++	/* Count a decoder only when its bit changes; a repeated write must not move the count. */
+ 	if (enable) {
+-		set_bit(dec_id, &va_priv->active_ch_mask[dai_id]);
+-		va_priv->active_ch_cnt[dai_id]++;
++		if (!test_and_set_bit(dec_id, &va_priv->active_ch_mask[dai_id]))
++			va_priv->active_ch_cnt[dai_id]++;
+ 	} else {
+-		clear_bit(dec_id, &va_priv->active_ch_mask[dai_id]);
+-		va_priv->active_ch_cnt[dai_id]--;
++		if (test_and_clear_bit(dec_id, &va_priv->active_ch_mask[dai_id]))
++			va_priv->active_ch_cnt[dai_id]--;
+ 	}
+ 
+ 	snd_soc_dapm_mixer_update_power(widget->dapm, kcontrol, enable, update);
+From cc3dc95e608ae776583f47df64a59e77dcf910d6
+Subject: video-driver: Use is_in_range() for the resolution limits
+--- a/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_driver.c
++++ b/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_driver.c
+@@ -5958,8 +5958,8 @@ static bool msm_vidc_allow_image_encode_session(struct msm_vidc_inst *inst)
+ 	min_height = capability->cap[FRAME_HEIGHT].min;
+ 	max_height = capability->cap[FRAME_HEIGHT].max;
+ 	fmt = &inst->fmts[INPUT_PORT];
+-	if (!in_range(fmt->fmt.pix_mp.width, min_width, max_width) ||
+-		!in_range(fmt->fmt.pix_mp.height, min_height, max_height)) {
++	if (!is_in_range(fmt->fmt.pix_mp.width, min_width, max_width) ||
++		!is_in_range(fmt->fmt.pix_mp.height, min_height, max_height)) {
+ 		i_vpr_e(inst, "unsupported wxh [%u x %u], allowed [%u x %u] to [%u x %u]\n",
+ 			fmt->fmt.pix_mp.width, fmt->fmt.pix_mp.height,
+ 			min_width, min_height, max_width, max_height);
+@@ -6085,8 +6085,8 @@ static int msm_vidc_check_resolution_supported(struct msm_vidc_inst *inst)
+ 
+ 	/* check if input width and height is in supported range */
+ 	if (is_decode_session(inst) || is_encode_session(inst)) {
+-		if (!in_range(width, min_width, max_width) ||
+-			!in_range(height, min_height, max_height)) {
++		if (!is_in_range(width, min_width, max_width) ||
++			!is_in_range(height, min_height, max_height)) {
+ 			i_vpr_e(inst,
+ 				"%s: unsupported input wxh [%u x %u], allowed range: [%u x %u] to [%u x %u]\n",
+ 				__func__, width, height, min_width,
+From 9d935b5174e2c1926098e9b652ab44160b9eba4f
+Subject: video-driver: Send HFI_LEVEL_NONE when the client sets no level
+--- a/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_control.c
++++ b/qcom/opensource/video-driver/driver/vidc/src/msm_vidc_control.c
+@@ -3690,7 +3690,10 @@ int msm_vidc_set_level(void *instance,
+ 	}
+ 
+ 	hfi_value = inst->capabilities->cap[cap_id].value;
+-
++	/* Without a LEVEL adjust (e.g. waipio) let the firmware pick the level */
++	if (!(inst->capabilities->cap[cap_id].flags & CAP_FLAG_CLIENT_SET) &&
++	    !inst->capabilities->cap[cap_id].adjust)
++		hfi_value = HFI_LEVEL_NONE;
+ 
+ 	rc = msm_vidc_packetize_control(inst, cap_id, HFI_PAYLOAD_U32_ENUM,
+ 		&hfi_value, sizeof(u32), __func__);
+From 0e2bc0c41071a8ccc2efdc5de7568069903a8620
+Subject: qca-wifi-host-cmn: dp: Recover from lost REO command statuses (submission only)
+--- a/qcom/opensource/wlan/qca-wifi-host-cmn/dp/wifi3.0/dp_reo.c
++++ b/qcom/opensource/wlan/qca-wifi-host-cmn/dp/wifi3.0/dp_reo.c
+@@ -68,37 +68,43 @@ QDF_STATUS dp_reo_send_cmd(struct dp_soc *soc, enum hal_reo_cmd_type type,
+ 		     struct hal_reo_cmd_params *params,
+ 		     void (*callback_fn), void *data)
+ {
+-	struct dp_reo_cmd_info *reo_cmd;
++	struct dp_reo_cmd_info *reo_cmd = NULL;
+ 	int num;
+ 
+-	num = hal_reo_send_cmd(soc->hal_soc, soc->reo_cmd_ring.hal_srng, type,
+-			       params);
+-	if (num < 0)
+-		return QDF_STATUS_E_INVAL;
+-
+-	dp_reo_cmd_srng_event_record(soc, type, num);
+-
+-	if (num < 0) {
+-		return QDF_STATUS_E_FAILURE;
+-	}
+-
+ 	if (callback_fn) {
+ 		reo_cmd = qdf_mem_malloc(sizeof(*reo_cmd));
+ 		if (!reo_cmd) {
+ 			dp_err_log("alloc failed for REO cmd:%d!!",
+ 				   type);
+ 			return QDF_STATUS_E_NOMEM;
+ 		}
++	}
++
++	/*
++	 * The status can be reaped on another CPU as soon as the doorbell is
++	 * rung: keep the list locked until the command is on it.
++	 */
++	qdf_spin_lock_bh(&soc->rx.reo_cmd_lock);
++	num = hal_reo_send_cmd(soc->hal_soc, soc->reo_cmd_ring.hal_srng, type,
++			       params);
++	if (num < 0) {
++		qdf_spin_unlock_bh(&soc->rx.reo_cmd_lock);
++		if (reo_cmd)
++			qdf_mem_free(reo_cmd);
++		return QDF_STATUS_E_INVAL;
++	}
+ 
++	if (reo_cmd) {
+ 		reo_cmd->cmd = num;
+ 		reo_cmd->cmd_type = type;
+ 		reo_cmd->handler = callback_fn;
+ 		reo_cmd->data = data;
+-		qdf_spin_lock_bh(&soc->rx.reo_cmd_lock);
+ 		TAILQ_INSERT_TAIL(&soc->rx.reo_cmd_list, reo_cmd,
+ 				  reo_cmd_list_elem);
+-		qdf_spin_unlock_bh(&soc->rx.reo_cmd_lock);
+ 	}
++	qdf_spin_unlock_bh(&soc->rx.reo_cmd_lock);
++
++	dp_reo_cmd_srng_event_record(soc, type, num);
+ 
+ 	return QDF_STATUS_SUCCESS;
+ }
