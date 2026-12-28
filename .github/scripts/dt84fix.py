@@ -60,13 +60,26 @@ def compile_panel_dts():
  assert before==after
  return f
 f=compile_panel_dts()
-merge(base,f,2)
+merge(base,src[64:],2)
+check(f,2)
 def merged(o):
  Path('base').write_bytes(base)
  Path('overlay').write_bytes(o)
  subprocess.run(['fdtoverlay','-i','base','-o','combined','overlay'],check=True)
  return values(Path('combined').read_bytes())
 prior,current,result=map(merged,[old[64:],src[64:],f])
+lookup={num(p['phandle'])[0]:n for n,p in result.items() if 'phandle' in p}
+goodix,=[p for n,p in result.items() if n.endswith('/m16t-touch@0')]
+assert goodix['status'] in (b'okay\0',b'ok\0')
+for key in ['panel','avdd-supply','iovdd-supply','interrupt-parent','pinctrl-0','pinctrl-1']:
+ assert all(i in lookup for i in num(goodix[key]))
+for i in num(goodix['panel']):
+ n=lookup[i]
+ if not panel(n):continue
+ k='qcom,dsi-supported-dfps-list'
+ rates=num(result[n][k])
+ print('Panel',n,'84',num(current[n][k]),'R1',rates)
+ assert 60 in rates and 120 in rates and result[n]==prior[n]
 maps=[n for n in result if re.search(r'/(vbat|vph)_gpu[012]$',n)]
 assert len(maps)==6
 for n in maps:
