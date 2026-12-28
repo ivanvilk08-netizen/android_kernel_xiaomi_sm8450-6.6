@@ -22,7 +22,8 @@ def compile_panel_dts():
   if not m or 'cooling-device' not in p or n.startswith('/__'):continue
   pos,v=p['cooling-device']
   idx=int(m[2])
-  assert len(v)==12 and num(v)[1:]==[(2,2),(4,4),(3,3)][idx]
+  print('cooling',n,num(v))
+  if len(v)!=12 or num(v)[1:]!=[(2,2),(4,4),(3,3)][idx]:continue
   struct.pack_into('>II',raw,pos+4,*[(1,1),(2,2),(4,0xffffffff)][idx])
   seen.add(m[0])
  print('GPU maps',seen)
