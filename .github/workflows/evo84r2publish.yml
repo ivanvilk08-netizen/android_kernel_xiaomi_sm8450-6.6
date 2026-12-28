@@ -1,0 +1,37 @@
+name: Publish Marble 84 EvoX R2
+on:
+  push:
+    branches: [work/marble84-ota4]
+    paths: [.github/workflows/evo84r2publish.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      TAG: marble-84-evox-r2-ota4
+      REV: d462630eb26e9d68d355ca5d6a5380bab83b9329
+      BUILD: '52253473393'
+    steps:
+      - name: Read back verified release
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/runs/$BUILD" --jq '.head_sha+" "+.conclusion')" = "$REV success"
+          gh run download "$BUILD" -n display
+          sha256sum Marble-6.6.166-84-EvoX-R2-OTA4.zip Marble-84-EvoX-R2.patch | tee SHA256SUMS
+          cat > notes.md <<EOF
+          **Experimental full ZIP for POCO F5 / Redmi Note 12 Turbo (marble) only.** A user reported a HyperOS logo hang on 84 Nova, with 83 booting again. No device verification yet. Keep an external backup of the working partitions and a verified recovery route before testing. Use the ZIP only. The patch is for source review only.
+
+          Built from [Evolution X DTS](https://github.com/Evolution-X-Devices/kernel_xiaomi_sm8450-devicetrees/tree/df72d9ecda1764dfdacd84ef5049da31447ef248). No 83 DTBO payload. Adjust 02-0A refresh rates and restore driver-managed dimming on both panels. Preserve EvoX display commands, GPU cooling, DDR, ramoops, kernel, drivers and Skyward OTA4. The attached patch covers the DTS source changes. The package script also applies the existing Marble touch IRQ and doze cache changes. No partition resizing.
+
+          [DT checks and build](https://github.com/$GH_REPO/actions/runs/$BUILD) · [Source](https://github.com/$GH_REPO/tree/$REV/.github/scripts)
+          EOF
+          gh release create "$TAG" --draft --prerelease --target "$REV" --title "Marble 84 EvoX R2 • HyperOS 4 • Skyward OTA4 • Test" --notes-file notes.md Marble*.zip Marble-84-EvoX-R2.patch SHA256SUMS
+          gh release download "$TAG" -D verify
+          cmp SHA256SUMS verify/SHA256SUMS
+          (cd verify && sha256sum -c SHA256SUMS)
+          gh release edit "$TAG" --draft=false --prerelease
+          gh release view "$TAG" --json url,isDraft
