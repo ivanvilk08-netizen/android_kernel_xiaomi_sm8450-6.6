@@ -14,15 +14,13 @@ def values(f):
  return {n:{k:v[1] for k,v in p.items()} for n,p in props(f).items()}
 
 if sys.argv[1]=='patch':
- for panel_id,size in [('02-0a',6),('0d-0b',2)]:
+ for panel_id in ['02-0a','0d-0b']:
   path=Path(f'evo-dts/qcom/display/display/dsi-panel-m16t-36-{panel_id}-dsc-vid.dtsi')
   text=path.read_text()
   if panel_id=='02-0a':
    text=once(text,'qcom,dsi-supported-dfps-list = <60 120 90 30>;','qcom,dsi-supported-dfps-list = <60 120 90>;')
    text=once(text,'\tmi,dfps-hfp-fps = <30>;\n','')
   text=once(text,'\tmi,disable-dimming-bl;\n','')
-  key='qcom,mdss-dsi-nolp-command = ['
-  text=once(text,key,'qcom,mdss-dsi-nolp-command-update = <0x51 0 '+str(size)+'>;\n'+('\t'* (4 if size==6 else 3))+key)
   path.write_text(text)
  sys.exit(0)
 
@@ -54,9 +52,9 @@ for id,size in [('02_0a',6),('0d_0b',2)]:
  key='qcom,mdss-dsi-nolp-command-update'
  cmd=result[tm]['qcom,mdss-dsi-nolp-command']
  assert cmd[7]==0x51 and int.from_bytes(cmd[5:7],'big')==size+1
- expected[tm][key]=struct.pack('>3I',0x51,0,size)
- assert expected[tm][key]==prior[tm][key]
- print(id,'rates',num(result[n]['qcom,dsi-supported-dfps-list']),'NOLP',num(result[tm][key]))
+ assert key not in result[tm] and result[tm]==current[tm]
+ assert result[n]['qcom,dsi-supported-dfps-list']==prior[n]['qcom,dsi-supported-dfps-list']
+ print(id,'rates',num(result[n]['qcom,dsi-supported-dfps-list']),'unchanged EvoX timing commands')
 assert expected==result, [n for n in set(result)|set(expected) if result.get(n)!=expected.get(n)][:12]
 print('EvoX merged tree verified. Only approved panel properties changed.')
 h=bytearray(src[:64])
