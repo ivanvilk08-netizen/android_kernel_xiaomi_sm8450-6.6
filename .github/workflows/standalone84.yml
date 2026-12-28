@@ -4,13 +4,13 @@ on:
     branches: [work/marble84-ota4]
     paths: [.github/workflows/standalone84.yml, .github/scripts/standalone84.py]
 permissions:
-  contents: read
+  contents: write
 jobs:
   verify:
     strategy:
       fail-fast: false
       matrix:
-        marble: [82, 83, 84]
+        marble: [84]
     env:
       VER: ${{ matrix.marble }}
     runs-on: ubuntu-24.04
@@ -20,44 +20,39 @@ jobs:
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false
-      - name: Fetch pinned inputs
+      - name: Extract the exact tested Nova recovery from the OTA4 release
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download marble-6.6.166-$VER-skyward -R "$GITHUB_REPOSITORY" -p Marble-6.6.166-$VER-Skyward.zip -O base.zip
-          gh release download marble-v0.6.1-ota4 -R AMD178B/skyward -p skyward-v0.6.1-marble.img
-          gh api repos/AMD178B/skyward/contents/crates/skyward-bootimg/src/ramdisk.rs?ref=543f4144e6c1c372a0842a655526798d8ff36054 --jq .content | base64 -d > ramdisk.rs
-      - name: Compare OTA3 and OTA4 legacy decoders
-        run: |
-          cargo new --edition 2021 --name test84 decoder
-          echo 'lz4_flex = "=0.11.6"' >> decoder/Cargo.toml
-          echo 'anyhow = "1"' >> decoder/Cargo.toml
-          {
-            echo 'use anyhow::{Context,Result,ensure}; use std::io::Read;'
-            grep -E '^const (LZ4_LEGACY_|MAX_DECOMPRESSED_RAMDISK)' ramdisk.rs
-            sed -n '/^pub fn unlz4_legacy(/,/^}/p' ramdisk.rs
-            cat <<'RS'
-          fn main() {
-              let args: Vec<_> = std::env::args().collect();
-              let raw = std::fs::read("packed").unwrap();
-              let plain = std::fs::read("plain").unwrap();
-              assert!(unlz4_legacy(&raw).unwrap() == plain);
-              let mut out = vec![];
-              let old = lz4_flex::frame::FrameDecoder::new(raw.as_slice()).read_to_end(&mut out);
-              eprintln!("{} OTA4 ok, OTA3 {:?}, identical={}", args[1], old, out == plain);
-              if args[2] == "both" { assert!(old.is_ok() && out == plain); }
-          }
-          RS
-          } > decoder/src/main.rs
-          cargo build --manifest-path decoder/Cargo.toml --release
-      - name: Verify standalone recovery images
-        run: |
-          python3 -u .github/scripts/standalone84.py "$VER"
-          sha256sum Skyward*.img | tee "SHA256SUMS-$VER"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: recovery-${{ matrix.marble }}
-          compression-level: 0
-          path: |
-            Skyward*.img
-            SHA256SUMS-*
+          set -euo pipefail
+          gh release download marble-6.6.166-84-skyward-ota4 -p 'Marble*.zip' -O base.zip
+          echo "bcf17ab51aead868781f674d922d3b0ca02c801c08ccba659cacc5a59dbf107b  base.zip" | sha256sum -c
+          python3 - <<'PY'
+          from pathlib import Path
+          exec(Path('.github/scripts/sky82.py').read_text().split('path=Path(sys.argv[1])')[0])
+          with zipfile.ZipFile('base.zip') as z:
+           Path('avbtool.py').write_bytes(z.read('stage/avbtool.py'))
+           x,y=z.read(member+'-nova'),z.read(footer+'-nova')
+           assert [sha(x),sha(y)]==json.loads(z.read('profile.json'))['recovery82']['nova']
+           full=complete(x,y)
+           assert sha(full)=='af53f4dd63d5802b6ad100b58a78e4e8c22146a6590b597ccf43c7ca1e131f89'
+           Path('recovery.img').write_bytes(full)
+           r=ramdisk(full)
+           refresh(r,modules(z,'nova'),True)
+           a,e=locate(r)
+           verify_order(r[a:e])
+           program,=[r[a:b] for n,p,a,b,e in records(r) if n=='system/bin/recovery']
+           assert sha(program)!='b61cf052b8ee8134a558b1a37f112bb79a9f13d6e0d04c77ded4ae68f249cfcf'
+          PY
+          python3 avbtool.py verify_image --image recovery.img
+          name=Skyward-OTA4-Marble-84-Nova.img
+          mv recovery.img "$name"
+          sha256sum "$name" | tee SHA256SUMS
+          tag=marble-84-nova-recovery-ota4
+          gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" --title "Marble 84 Nova • Skyward OTA4 • Recovery only" --notes "Only for installed Marble 84 Nova on POCO F5 / Redmi Note 12 Turbo. Exact recovery extracted from Marble 84 OTA4. Back up recovery externally first. Choose recovery on the current slot only. Reboot to recovery. No wipe. No device testing yet. Source https://github.com/AMD178B/skyward/releases/tag/marble-v0.6.1-ota4" "$name" SHA256SUMS
+          gh release download "$tag" -D verify
+          cmp SHA256SUMS verify/SHA256SUMS
+          (cd verify && sha256sum -c SHA256SUMS)
+          gh release edit "$tag" --draft=false --prerelease
+          gh release view "$tag" --json url,isDraft
