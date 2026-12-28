@@ -28,10 +28,36 @@ def compile_panel_dts():
   seen.add(m[0])
  print('GPU maps',seen)
  assert len(seen)==6
- dts=subprocess.check_output(['dtc','-q','-I','dtb','-O','dts'],input=raw)
+ # Emit byte arrays to preserve arbitrary DSI command sequences and fixup offsets.
+ pos=word(raw,8)
+ strings=word(raw,12)
+ lines=['/dts-v1/;']
+ depth=0
+ while True:
+  op=word(raw,pos);pos+=4
+  if op==1:
+   end=raw.index(0,pos)
+   lines.append('  '*depth+(raw[pos:end].decode() or '/')+' {')
+   depth+=1;pos=(end+4)&~3
+  elif op==2:
+   depth-=1;lines.append('  '*depth+'};')
+  elif op==3:
+   length,off=struct.unpack_from('>II',raw,pos);pos+=8
+   start=strings+off
+   key=raw[start:raw.index(0,start)].decode()
+   data=raw[pos:pos+length]
+   lines.append('  '*depth+key+(' = ['+data.hex(' ')+']' if data else '')+';')
+   pos=(pos+length+3)&~3
+  elif op==4:continue
+  elif op==9:break
+  else:raise ValueError(op)
+ assert depth==0
+ dts=('\n'.join(lines)+'\n').encode()
  Path('marble-84-display.dts').write_bytes(dts)
  f=subprocess.check_output(['dtc','-q','-I','dts','-O','dtb','marble-84-display.dts'])
- assert values(f)==values(bytes(raw))
+ before,after=values(bytes(raw)),values(f)
+ print('DTS roundtrip differences',[n for n in set(before)|set(after) if before.get(n)!=after.get(n)][:10])
+ assert before==after
  return f
 f=compile_panel_dts()
 merge(base,f,2)
