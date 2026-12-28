@@ -42,7 +42,8 @@ lookup={num(p['phandle'])[0]:n for n,p in result.items() if 'phandle' in p}
 goodix,=[p for n,p in result.items() if n.endswith('/m16t-touch@0')]
 assert goodix['status'] in (b'okay\0',b'ok\0')
 for key in ['panel','avdd-supply','iovdd-supply','interrupt-parent','pinctrl-0','pinctrl-1']:
- assert all(i in lookup expected=copy.deepcopy(current)
+ assert all(i in lookup for i in num(goodix[key]))
+expected=copy.deepcopy(current)
 for id,size in [('02_0a',6),('0d_0b',2)]:
  n,=[lookup[i] for i in num(goodix['panel']) if lookup[i].endswith('36_'+id+'_dsc_vid')]
  assert expected[n].pop('mi,disable-dimming-bl')==b''
