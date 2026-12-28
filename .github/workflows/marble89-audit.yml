@@ -28,6 +28,7 @@ jobs:
           new=upgrade(raw)
           base=z.read(one.prefixes[0]+'dtb')
           print('base bytes',len(base),'overlay',len(new),sha(new))
+          check_merged(base,new[64:])
           i=0
           while i<len(base):
               i=base.find(bytes.fromhex('d00dfeed'),i)
