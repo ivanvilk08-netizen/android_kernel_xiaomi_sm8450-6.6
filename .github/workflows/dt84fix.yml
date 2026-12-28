@@ -22,38 +22,13 @@ jobs:
           gh release download marble-6.6.166-84-skyward-ota4 -p 'Marble*.zip' -O 84.zip
           echo "5273c181433bf5e7c7a5d735f75206ea6b8916807ab8c48d7d3229ad7c2a4500  83.zip" | sha256sum -c
           echo "bcf17ab51aead868781f674d922d3b0ca02c801c08ccba659cacc5a59dbf107b  84.zip" | sha256sum -c
-          which fdtoverlay || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
-          PYTHONPATH=.github/scripts python3 -u - <<'PY'
-          from tree84 import *
-          a,b=[zipfile.ZipFile(i+'.zip') for i in ('83','84')]
-          dt='hardware/marble.dtbo'
-          base='profiles/hypert-os406-marble/dtb'
-          for z in [a,b]:
-           print(z.filename,[(n,len(z.read(n)),sha(z.read(n))) for n in z.namelist() if n.endswith(('/dtb','.dtbo'))])
-           print([(n,repr(v)[:150]) for n,v in json.loads(z.read('profile.json')).items() if 'dt' in n or 'tree' in n])
-           print([(k,v) for k,v in json.loads(z.read(base[:-3]+'profile.json')).items() if 'tree' in k])
-          for zz in [a,b]:
-           raw=zz.read(base)
-           i=0
-           while i<len(raw):
-            end=i+word(raw,i+4)
-            if num(props(raw[i:end])['']['qcom,msm-id'][1])==(591,65536):break
-            i=end
-           Path('base').write_bytes(raw[i:end])
-           for z in [a,b]:
-            Path('overlay').write_bytes(z.read(dt)[64:])
-            print(zz.filename,z.filename,subprocess.call(['fdtoverlay','-i','base','-o',zz.filename+z.filename+'.bin','overlay']))
-          def diff(l,r):
-           t,u=[props(Path(i+'.bin').read_bytes()) for i in [l,r]]
-           print(l,r,len(t),len(u))
-           d=[]
-           for n in sorted(set(t)|set(u)):
-            if n.startswith('/__'):continue
-            for k in sorted(set(t.get(n,{}))|set(u.get(n,{}))):
-             x,y=[p.get(n,{}).get(k,(None,None))[1] for p in [t,u]]
-             if x!=y and k!='phandle' and (x==None or y==None or len(x)!=len(y) or k in ['status','compatible'] or not any(k.endswith(s) for s in ['supply','gpios','gpio','clocks','parent','pinctrl-0','pinctrl-1'])):
-              d.append((n,k,str(x)[:49],str(y)[:49]))
-           print('diffs',len(d))
-           for item in d[:45]:print(*item)
-          diff('84.zip83.zip','84.zip84.zip')
-          PY
+          which fdtoverlay || (sudo apt-get install -y device-tree-compiler || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler))
+      - name: Compile and merge DTS, test profile and generic installs
+        run: python3 -u .github/scripts/dt84fix.py Marble-6.6.166-84-Display-R1-OTA4.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: display
+          compression-level: 0
+          path: |
+            Marble-6.6.166-84-Display-R1-OTA4.zip
+            marble-84-display.dts
