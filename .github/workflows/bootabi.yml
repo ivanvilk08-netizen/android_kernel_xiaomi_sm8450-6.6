@@ -25,9 +25,13 @@ jobs:
           cd drivers
           old=65014260f19ab34922f2a3a2069a90fc0191bf95
           new=6d7431efb8a676710e42f44f5c23652be9308abc
-          git diff --dirstat=files,0 "$old" "$new" | head -55
+          git diff --name-status "$old" "$new"
+          git diff -U1 "$old" "$new" -- qcom/opensource/securemsm-kernel qcom/opensource/video-driver | head -140
+          git -c advice.detachedHead=false checkout -q "$new"
+          git grep -nE 'dispatcher(->|\\.)mutex' -- qcom/opensource/graphics-kernel | head -38
           git diff --stat "$old" "$new" -- qcom/opensource/graphics-kernel | head -50
           git diff --name-status "$old" "$new" -- qcom/opensource/display-drivers qcom/opensource/touch-drivers | grep -v '^M' | head -30 || :
           git diff "$old" "$new" -- qcom/opensource/graphics-kernel | grep -E '^\+.*(mutex|firmware|power|return -|compatible)' | head -45 || :
           cd ..
+          gh api "repos/$GH_REPO/actions/runs/52176252187/jobs" --jq '.jobs[]|[.started_at,.completed_at]'
           gh api repos/AMD178B/Marble-6.6-Porting/contents/config/upstream-lock.json?ref=6f8cff6878d021a70ec225a44e0b7a9099f859c5 --jq .content | base64 -d | jq .sources.kernel
