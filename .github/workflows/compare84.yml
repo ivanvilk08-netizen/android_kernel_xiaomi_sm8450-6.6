@@ -13,29 +13,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh api "repos/$GH_REPO/releases?per_page=40" --jq '.[]|select(.tag_name|test("-(82|83|84)")) | [.tag_name,.assets[].name]'
-          git clone -q https://github.com/AMD178B/skyward.git
-          cd skyward
-          git checkout -q 1928eadf9fd97e4f5fc509846591768d7951960d
-          git grep -nE 'keep:|keep_recovery|\.keep\b|KeepRecovery' -- crates/skyward-ui/src crates/skyward/src | head -60
-          cd ..
           for n in 82 83 84; do
-            tag=$(gh api "repos/$GH_REPO/releases?per_page=40" --jq ".[].tag_name" | grep -- "-$n-" | head -1)
-            if [ -n "$tag" ]; then gh release download "$tag" -p 'Marble*.zip' -O "$n.zip"; fi
+            tag=marble-6.6.166-$n-skyward
+            gh api "repos/$GH_REPO/releases/tags/$tag" --jq '.assets[]|[.name,.digest]'
+            gh release download "$tag" -p 'Marble*.zip' -O "$n.zip"
+            sha256sum "$n.zip"
           done
           python3 - <<'PY'
-          import zipfile,glob,hashlib,struct,subprocess
-          for p in sorted(glob.glob('*.zip')):
-           z=zipfile.ZipFile(p)
-           print(p)
-           for i in z.namelist():
-            if i.startswith(('META-INF/','recovery/')) or i.endswith(('install.sh','stage.py','update-binary')):
-             b=z.read(i); print(i,len(b),hashlib.sha256(b).hexdigest()[:16])
-             if b.startswith(b'ANDROID!'):
-              n=struct.unpack_from('<I',b,12)[0]; x=b[4096:4096+n];j=4;ls=[]
-              while j<len(x):
-               l=struct.unpack_from('<I',x,j)[0];ls.append(l);j+=4+l
-              print('largest',max(ls),'end',j-len(x))
-             if i.endswith(('stage.py','install.sh')):open(p+i.split('/')[-1],'wb').write(b)
+          import zipfile,subprocess,struct,hashlib
+          for n in ['82','83','84']:
+           z=zipfile.ZipFile(n+'.zip')
+           for v in ['','-nova']:
+            b=z.read('recovery/skyward-v4'+v)
+            r=subprocess.check_output(['lz4','-dc'],input=b[4096:4096+struct.unpack_from('<I',b,12)[0]])
+            i=0
+            while i<len(r):
+             h=[int(r[i+j:i+j+8],16) for j in range(6,110,8)]
+             name=r[i+110:i+109+h[11]].decode()
+             i=(i+110+h[11]+3)&~3
+             x=r[i:i+h[6]]
+             i=(i+h[6]+3)&~3
+             if name=='TRAILER!!!':break
+             if b'hold this recovery' in x or 'Прошивать Skyward заново'.encode() in x:
+              print(n,v,name,hashlib.sha256(x).hexdigest(),[key.encode() in x for key in ['hold this recovery','Прошивать Skyward заново','Проверять подписи zip','BlockTooBig']])
           PY
-          for s in install.sh stage.py; do if test -f "83.zip$s"; then diff -u "83.zip$s" "84.zip$s" | head -55 || true; fi; done
