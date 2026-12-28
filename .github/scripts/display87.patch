@@ -1,0 +1,69 @@
+--- a/modules/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.c
++++ b/modules/qcom/opensource/display-drivers/msm/dsi/dsi_panel_mi.c
+@@ -360,8 +360,8 @@
+ {
+ 	struct dsi_panel_mi *mi = &panel->mi;
+ 	u32 normal_max = panel->bl_config.bl_max_level / 2;
+-	bool hbm = *bl_lvl > normal_max;
+-	u32 dbv = hbm ? *bl_lvl - normal_max - 1 : *bl_lvl;
++	bool hbm;
++	u32 dbv;
+ 
+ 	mi->last_bl_lvl = *bl_lvl;
+ 
+@@ -388,6 +388,10 @@
+ 	if (mi->dbv_skip[0] && *bl_lvl >= mi->dbv_skip[0] &&
+ 	    *bl_lvl <= mi->dbv_skip[1])
+ 		*bl_lvl = mi->dbv_skip[0] - 1;
++
++	/* Apply the panel's exclusion range before encoding an HBM command. */
++	hbm = *bl_lvl > normal_max;
++	dbv = hbm ? *bl_lvl - normal_max - 1 : *bl_lvl;
+ 
+ 	if (mi->bl_sync_threshold &&
+ 	    (*bl_lvl > mi->bl_sync_threshold) != mi->bl_sync) {
+@@ -430,8 +434,11 @@
+ 		return;
+ 
+ 	if (dsi_panel_mi_tx_with_dbv(panel, DSI_CMD_SET_MI_HBM_OFF,
+-			panel->bl_config.bl_max_level / 2))
++			panel->bl_config.bl_max_level / 2)) {
++		/* Preserve the last confirmed state for the next transition. */
+ 		DSI_ERR("[%s] failed to leave hbm\n", panel->name);
++		return;
++	}
+ 
+ 	mi->hbm_active = false;
+ }
+@@ -939,6 +946,8 @@
+ 		usleep_range(wait_us, wait_us + 10);
+ 
+ 	if (dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_MI_AUTO_UPDATE_GAMMA)) {
++		/* Also retry a failed first switch on the next backlight update. */
++		mi->gamma_pending = true;
+ 		DSI_ERR("[%s] failed to update gamma\n", panel->name);
+ 		return;
+ 	}
+--- a/src/kernel/sched/walt/input-boost.c
++++ b/src/kernel/sched/walt/input-boost.c
+@@ -193,6 +193,11 @@
+ 	update_policy_online();
+ 
+ 	/* Enable scheduler boost to migrate tasks to big cluster */
++	/* CPU policy updates can consume the rest of the contact budget. */
++	if (boost && !marble_budget_ms(duration, stamp, ktime_to_us(ktime_get()))) {
++		do_input_boost_rem(work);
++		return;
++	}
+ 	if (boost > 0) {
+ 		ret = sched_set_boost(boost);
+ 		if (ret)
+@@ -238,6 +243,8 @@
+ 	if (type == EV_SYN || type == EV_MSC || type == EV_LED ||
+ 	    type == EV_SND || type == EV_REP || type == EV_FF ||
+ 	    type == EV_FF_STATUS ||
++	    /* Slot selection and tool classification are not motion. */
++	    (type == EV_ABS && (code == ABS_MT_SLOT || code == ABS_MT_TOOL_TYPE)) ||
+ 	    marble_repeat_touch(handle->dev, type, code) ||
+ 	    (type == EV_KEY && !value) ||
+ 	    (type == EV_ABS && code == ABS_MT_TRACKING_ID && value < 0))
