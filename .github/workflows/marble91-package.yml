@@ -173,7 +173,7 @@ jobs:
               print('Verified upgrade from 82 on 2K and 4K tables')
           PY
           python3 ../scripts/dtcheck79.py "$PACKAGE_ZIP"
-          test "$(unzip -p base90.zip hardware/marble.dtbo | sha256sum | cut -d' ' -f1)" = 5d9a37928b0e5c82824052ebdf86861be840f694380534e6274df4325352e665
+          test "$(unzip -p "$PACKAGE_ZIP" hardware/marble.dtbo | sha256sum | cut -d' ' -f1)" = 5d9a37928b0e5c82824052ebdf86861be840f694380534e6274df4325352e665
           python3 - "$PACKAGE_ZIP" <<'PY'
           import sys,zipfile
           with zipfile.ZipFile(sys.argv[1]) as z:
@@ -232,7 +232,7 @@ jobs:
           python3 ../scripts/sky91.py "$PACKAGE_ZIP" "$digest"
           python3 ../scripts/check75.py "$PACKAGE_ZIP"
           python3 ../scripts/dt91.py "$PACKAGE_ZIP"
-          test "$(unzip -p "$PACKAGE_ZIP" hardware/marble.dtbo | sha256sum | cut -d' ' -f1)" = 93dc5403e14c670c1b89b31904f97acb69dc89b527ddbeb216e8b97c97482e3a
+          test "$(unzip -p base90.zip hardware/marble.dtbo | sha256sum | cut -d' ' -f1)" = 93dc5403e14c670c1b89b31904f97acb69dc89b527ddbeb216e8b97c97482e3a
           python3 ../scripts/test_package91.py "$PACKAGE_ZIP"
           python3 ../scripts/dtcheck79.py "$PACKAGE_ZIP"
           unzip -oq "$PACKAGE_ZIP" 'stage/*' -d trial
