@@ -82,5 +82,7 @@ with tempfile.TemporaryDirectory() as d, zipfile.ZipFile(path) as z:
   a,e=locate(r)
   verify_order(r[a:e])
   refresh(r,mods,True)
-  run(sys.executable,tmp/'avbtool.py','verify_image','--image',out)
+  verified=tmp/'recovery.img'
+  verified.write_bytes(raw)
+  run(sys.executable,tmp/'avbtool.py','verify_image','--image',verified)
   print(out,sha(raw))
