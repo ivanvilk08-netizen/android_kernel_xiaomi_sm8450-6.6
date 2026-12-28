@@ -1,0 +1,52 @@
+From f564adaa9f71700fd71935dd32435490471b9ce0
+Subject: msm: vidc: waipio: Expose SIGNAL_COLOR_INFO control for encoders
+--- a/qcom/opensource/video-driver/driver/platform/waipio/src/msm_vidc_waipio.c
++++ b/qcom/opensource/video-driver/driver/platform/waipio/src/msm_vidc_waipio.c
+@@ -1650,6 +1650,16 @@ static struct msm_platform_inst_capability instance_data_waipio[] = {
+ 		0, 100,
+ 		1, 100,
+ 		V4L2_CID_MPEG_VIDC_VENC_COMPLEXITY},
++	{SIGNAL_COLOR_INFO, ENC, CODECS_ALL,
++		0, INT_MAX, 1, 0,
++		V4L2_CID_MPEG_VIDC_SIGNAL_COLOR_INFO,
++		HFI_PROP_SIGNAL_COLOR_INFO,
++		CAP_FLAG_INPUT_PORT | CAP_FLAG_DYNAMIC_ALLOWED | CAP_FLAG_ROOT,
++		{0},
++		{0},
++		NULL,
++		msm_vidc_set_signal_color_info
++	},
+ 	{META_MAX_NUM_REORDER_FRAMES, DEC, HEVC | H264,
+ 		V4L2_MPEG_MSM_VIDC_DISABLE, V4L2_MPEG_MSM_VIDC_ENABLE,
+ 		1, V4L2_MPEG_MSM_VIDC_DISABLE,
+@@ -3278,6 +3288,16 @@ static struct msm_platform_inst_capability instance_data_tofino[] = {
+ 		0, 100,
+ 		1, 100,
+ 		V4L2_CID_MPEG_VIDC_VENC_COMPLEXITY},
++	{SIGNAL_COLOR_INFO, ENC, CODECS_ALL,
++		0, INT_MAX, 1, 0,
++		V4L2_CID_MPEG_VIDC_SIGNAL_COLOR_INFO,
++		HFI_PROP_SIGNAL_COLOR_INFO,
++		CAP_FLAG_INPUT_PORT | CAP_FLAG_DYNAMIC_ALLOWED | CAP_FLAG_ROOT,
++		{0},
++		{0},
++		NULL,
++		msm_vidc_set_signal_color_info
++	},
+ 	{META_MAX_NUM_REORDER_FRAMES, DEC, HEVC | H264,
+ 		V4L2_MPEG_MSM_VIDC_DISABLE, V4L2_MPEG_MSM_VIDC_ENABLE,
+ 		1, V4L2_MPEG_MSM_VIDC_DISABLE,
+From a2e821869b0469830d0056bf7a8f9ce16aa7a621
+Subject: display-drivers: Re-enable ESD IRQ on DOZE exit and harden panel lock ordering
+--- a/qcom/opensource/display-drivers/msm/dsi/dsi_panel.c
++++ b/qcom/opensource/display-drivers/msm/dsi/dsi_panel.c
+@@ -4623,6 +4623,9 @@ int dsi_panel_set_nolp(struct dsi_panel *panel)
+ 
+ 	if (panel->mi.hbm_reg53 || dsi_panel_mi_has_doze(panel))
+ 		dsi_panel_update_backlight(panel, panel->mi.last_bl_lvl);
++
++	if (!rc)
++		dsi_panel_mi_esd_irq_ctrl(panel, true);
+ exit:
+ 	mutex_unlock(&panel->panel_lock);
+ 	return rc;
