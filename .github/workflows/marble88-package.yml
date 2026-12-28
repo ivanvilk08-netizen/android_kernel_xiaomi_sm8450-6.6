@@ -75,7 +75,11 @@ jobs:
           python3 ../scripts/prepare_amd88.py inputs
           python3 inputs.py
           for variant in rootless nova; do
-            grep -Fxq '# CONFIG_NOMOUNT is not set' "$variant/marble/artifacts/.config"
+            # AMD 83 may omit this EvoX-only option. Fail on any assignment.
+            cfg="$variant/marble/artifacts/.config"
+            grep -Fxq 'CONFIG_ARM64=y' "$cfg"
+            awk '/^CONFIG_NOMOUNT=/ { print "Unexpected setting:", $0; exit 1 }' "$cfg"
+            echo "$variant: validated ARM64 config, NOMOUNT inactive"
           done
           if ! command -v lz4; then sudo apt-get update -qq && sudo apt-get install -y liblz4-tool; fi
       - name: Check both payloads, dependencies, DTBO and Skyward
