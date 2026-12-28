@@ -1,0 +1,63 @@
+name: Standalone recovery for Marble
+on:
+  push:
+    branches: [work/marble84-ota4]
+    paths: [.github/workflows/standalone84.yml, .github/scripts/standalone84.py]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        marble: [82, 83, 84]
+    env:
+      VER: ${{ matrix.marble }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Fetch pinned inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download marble-6.6.166-$VER-skyward -R "$GITHUB_REPOSITORY" -p Marble-6.6.166-$VER-Skyward.zip -O base.zip
+          gh release download marble-v0.6.1-ota4 -R AMD178B/skyward -p skyward-v0.6.1-marble.img
+          gh api repos/AMD178B/skyward/contents/crates/skyward-bootimg/src/ramdisk.rs?ref=543f4144e6c1c372a0842a655526798d8ff36054 --jq .content | base64 -d > ramdisk.rs
+      - name: Compare OTA3 and OTA4 legacy decoders
+        run: |
+          cargo new --edition 2021 --name test84 decoder
+          echo 'lz4_flex = "=0.11.6"' >> decoder/Cargo.toml
+          echo 'anyhow = "1"' >> decoder/Cargo.toml
+          {
+            echo 'use anyhow::{Context,Result,ensure}; use std::io::Read;'
+            grep -E '^const (LZ4_LEGACY_|MAX_DECOMPRESSED_RAMDISK)' ramdisk.rs
+            sed -n '/^pub fn unlz4_legacy(/,/^}/p' ramdisk.rs
+            cat <<'RS'
+          fn main() {
+              let args: Vec<_> = std::env::args().collect();
+              let raw = std::fs::read("packed").unwrap();
+              let plain = std::fs::read("plain").unwrap();
+              assert!(unlz4_legacy(&raw).unwrap() == plain);
+              let mut out = vec![];
+              let old = lz4_flex::frame::FrameDecoder::new(raw.as_slice()).read_to_end(&mut out);
+              eprintln!("{} OTA4 ok, OTA3 {:?}, identical={}", args[1], old, out == plain);
+              if args[2] == "both" { assert!(old.is_ok() && out == plain); }
+          }
+          RS
+          } > decoder/src/main.rs
+          cargo build --manifest-path decoder/Cargo.toml --release
+      - name: Verify standalone recovery images
+        run: |
+          python3 -u .github/scripts/standalone84.py "$VER"
+          sha256sum Skyward*.img | tee "SHA256SUMS-$VER"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recovery-${{ matrix.marble }}
+          compression-level: 0
+          path: |
+            Skyward*.img
+            SHA256SUMS-*
