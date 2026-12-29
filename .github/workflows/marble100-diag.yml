@@ -1,0 +1,60 @@
+name: Marble 100 isolated diagnostics
+on:
+  push:
+    branches: [work/marble100-amd]
+    paths: ['.github/workflows/marble100-diag.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      VARIANT: rootless
+      LC_ALL: C
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 2678b90afad641c482d10dce5e4d77a6e59c60ec
+          sparse-checkout: |
+            .github
+            patches
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: diagnostics
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: AMD178B/Marble-6.6-Porting
+          ref: 264c5ec491f56d0fea94a37e86b21b9ed78c453a
+          path: amd
+          persist-credentials: false
+      - name: Replay only the pinned rootless source preparation
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bc bison build-essential ccache flex gcc-aarch64-linux-gnu kmod libelf-dev libssl-dev libdw-dev liblz4-tool libzstd-dev pahole zlib1g-dev zstd rsync libncurses-dev jq python3-yaml python3-cryptography sparse
+          /usr/bin/python3 - <<'PY'
+          import yaml, subprocess
+          steps=yaml.safe_load(open('.github/workflows/marble100-build.yml'))['jobs']['kernel']['steps']
+          start=next(i for i,s in enumerate(steps) if s.get('name','').startswith('Restore pinned sources'))
+          end=next(i for i,s in enumerate(steps) if s.get('name','').startswith('Upload ThinLTO'))
+          overlay=next(s for s in steps if s.get('name','').startswith('Apply reviewed AMD Marble'))
+          for s in [overlay,*steps[start:end]]:
+              print(s['name'],flush=True)
+              subprocess.run(['bash','-eo','pipefail','-c',s['run']],cwd=s.get('working-directory','.'),check=True)
+          PY
+      - name: Inspect polling and prepare independent instrumentation configs
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          mkdir -p diagnostics
+          python3 "$GITHUB_WORKSPACE/diagnostics/.github/scripts/diag100.py"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: marble100-diagnostic-reports
+          path: ${{ runner.temp }}/marble/diagnostics
+          if-no-files-found: warn
