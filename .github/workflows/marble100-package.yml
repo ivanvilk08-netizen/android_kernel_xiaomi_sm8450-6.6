@@ -7,10 +7,40 @@ permissions:
   contents: read
   actions: read
 env:
-  BUILD_ID: '52552305079'
-  BUILD_SHA: '1b5d3ef1ff84886cb87eb006f378b8abb4720841'
+  BUILD_ID: '52580665080'
+  BUILD_SHA: '2678b90afad641c482d10dce5e4d77a6e59c60ec'
   PACKAGE_ZIP: Marble-6.6.166-100-AMD-HyperOS-OTA4.zip
 jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Validate merged hardware and module selection on the locked 92 reference
+        working-directory: .github/scripts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          command -v fdtoverlay || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
+          gh release download marble-6.6.166-92-amd-hyperos-ota4 -R "$GITHUB_REPOSITORY" -p 'Marble-6.6.166-92-AMD-HyperOS-OTA4.zip' -O base92.zip
+          echo '881ccf5671fdca2c55c3e2520dc8dfe85a36ded8f9628e4f30e4c3218bf6660e  base92.zip' | sha256sum -c -
+          python3 hardware100.py
+          python3 - <<'PYREF'
+          import zipfile
+          from tree79 import merge
+          from hardware100 import audit
+          from pathlib import Path
+          with zipfile.ZipFile('base92.zip') as z:
+              audit(merge(z.read('profiles/hypert-os406-marble/dtb'), z.read('hardware/marble.dtbo')[64:], 2))
+          script = Path('code83.py').read_text()
+          exec(script[:script.index("for v in ('rootless','nova'):")])
+          for v in ['nova','rootless']:
+              print(v,sorted(k for k in extract('base92.zip',v) if any(t in k for t in ('adreno','ufs','zram'))))
+          PYREF
   kernel-result:
     runs-on: ubuntu-24.04
     timeout-minutes: 355
@@ -32,7 +62,7 @@ jobs:
             sleep 90
           done
   package:
-    needs: kernel-result
+    needs: [reference, kernel-result]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     defaults:
@@ -237,6 +267,7 @@ jobs:
           python3 ../scripts/check75.py "$PACKAGE_ZIP"
           python3 ../scripts/dt92.py "$PACKAGE_ZIP"
           test "$(unzip -p base90.zip hardware/marble.dtbo | sha256sum | cut -d' ' -f1)" = 93dc5403e14c670c1b89b31904f97acb69dc89b527ddbeb216e8b97c97482e3a
+          python3 ../scripts/hardware100.py
           python3 ../scripts/test_package100.py "$PACKAGE_ZIP"
           python3 ../scripts/dtcheck79.py "$PACKAGE_ZIP"
           unzip -oq "$PACKAGE_ZIP" 'stage/*' -d trial

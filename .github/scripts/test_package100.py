@@ -12,7 +12,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     prefix = 'profiles/hypert-os406-marble/'
     tree = z.read(prefix + 'dtb')
     assert tree == z.read('profiles/os2-215-marble/dtb')
-    merge(tree, z.read('hardware/marble.dtbo')[64:], 2)
+    from hardware100 import audit
+    audit(merge(tree, z.read('hardware/marble.dtbo')[64:], 2))
     assert select_vendor_dtb(z, prefix, True, b'', '') == tree
     other = b'generic-existing-tree'
     digest = hashlib.sha256(other).hexdigest()
@@ -45,6 +46,12 @@ with zipfile.ZipFile(sys.argv[1]) as z:
             assert older['goodix_ts'] != after['goodix_ts']
             expected = {'lpass_cdc_va_macro_dlkm', 'msm_drm', 'qca_cld3_qca6490',
                         'qcom_scm', 'sched_walt'}
+            config = Path('../marble68',v,'marble/artifacts/.config').read_text().splitlines()
+            for symbol,name in [('SCSI_UFS_QCOM','ufs_qcom'),
+                                ('DEVFREQ_GOV_QCOM_ADRENO_TZ','governor_msm_adreno_tz'),
+                                ('ZRAM','zram')]:
+                if 'CONFIG_'+symbol+'=m' in config and (symbol!='ZRAM' or 'CONFIG_ZRAM_MULTI_COMP=y' in config):
+                    expected.add(name)
             assert set(delta) == expected, (v, set(delta) ^ expected)
             if v=='nova': nova_delta=delta
             else: assert delta==nova_delta
@@ -67,4 +74,3 @@ with zipfile.ZipFile(sys.argv[1]) as z:
                 assert z.read(n)==prior.read(n),n
         assert meta['bt_hal_backport'].endswith('@6d7431efb8a676710e42f44f5c23652be9308abc')
     print('100 generic preservation, R2 migration, stale DTB rejection and driver checks passed')
-

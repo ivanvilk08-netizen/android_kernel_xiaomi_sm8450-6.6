@@ -129,6 +129,7 @@ def merge(base,overlay,irq):
   assert num(panel['qcom,dsi-supported-dfps-list'][1])==((60,120,90,30) if native else (60,120,90))
   if native:assert panel[cache79][1]==b'' and num(panel['mi,doze-cmd-fps'][1])==(30,)
  print('Verified SM7475 merged DT',sha(selected),irq,panels)
+ return t
 def encode(o):return (json.dumps(o,sort_keys=True,indent=2)+'\n').encode()
 def run(path,mode):
  edge=mode=='Edge'
