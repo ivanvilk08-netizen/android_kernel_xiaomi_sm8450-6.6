@@ -48,7 +48,7 @@ def install(stage):
     stage=once(stage,'dtb = vendor_parts(f.read(limits["vendor_boot"]))[2]',
                'dtb = vendor_parts(marble_vendor_read(f, limits["vendor_boot"]))[2]')
     stage=once(stage,'payload = in_boot.read(size)',
-               'payload = in_boot.read(size)\n            if len(payload) != size:\n                raise ValueError("Short vendor_boot source")')
+               'payload = marble_vendor_read(in_boot, size)')
     stage=once(stage,'target("vendor_boot").write_bytes(recipes.boot_stage(',
                'target("vendor_boot").write_bytes(marble_vendor_verify(payload, recipes.boot_stage(')
     stage=once(stage,'module_metadata=metadata.get("vendor_boot")))',
