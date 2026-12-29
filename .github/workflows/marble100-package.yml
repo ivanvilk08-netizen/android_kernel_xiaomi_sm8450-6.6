@@ -7,8 +7,8 @@ permissions:
   contents: read
   actions: read
 env:
-  BUILD_ID: '52580665080'
-  BUILD_SHA: '2678b90afad641c482d10dce5e4d77a6e59c60ec'
+  BUILD_ID: '52584517027'
+  BUILD_SHA: '8efeb12121105baa2a5b223e187e6f855a7574f9'
   PACKAGE_ZIP: Marble-6.6.166-100-AMD-HyperOS-OTA4.zip
 concurrency:
   group: marble100-validation-${{ github.ref }}
@@ -34,6 +34,7 @@ jobs:
           echo '881ccf5671fdca2c55c3e2520dc8dfe85a36ded8f9628e4f30e4c3218bf6660e  base92.zip' | sha256sum -c -
           python3 hardware100.py
           python3 trace100_test.py
+          python3 observe100_test.py
           python3 - <<'PYREF'
           import zipfile
           from tree79 import merge

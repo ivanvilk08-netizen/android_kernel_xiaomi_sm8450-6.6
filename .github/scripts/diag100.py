@@ -64,6 +64,8 @@ def analyze():
     with (out/'sparse.log').open('w') as stream:
         subprocess.run(make+['C=2','CHECK=sparse','lib/kunit/kunit-test.o',*targets],
                        stdout=stream,stderr=subprocess.STDOUT,check=True)
+    if "context imbalance in 'ufs_qcom_testbus_config'" in (out/"sparse.log").read_text():
+        raise ValueError("UFS test bus lock imbalance")
     rule=Path('src/scripts/coccinelle/misc/cond_no_effect.cocci')
     assert rule.exists()
     for target in targets:
