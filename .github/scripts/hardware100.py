@@ -28,7 +28,7 @@ def audit(nodes):
                 yield target,data[1:n+1]
                 data = data[n+1:]
 
-        if path.startswith('/cpus/cpu@'):
+        if path.startswith('/cpus/cpu@') and path.count('/')==2:
             counts['cpus'] += 1
             for key in ('cpu-idle-states','operating-points-v2'):
                 if key in props:
@@ -65,6 +65,7 @@ if __name__ == '__main__':
     def prop(*args):
         return 0,struct.pack('>'+str(len(args))+'I',*args)
     t = {'/cpus/cpu@'+str(i):{'cpu-idle-states':prop(1)} for i in range(8)}
+    t['/cpus/cpu@0/cache']={'status':(0,b'okay\0')}
     t['/idle']={'phandle':prop(1)}
     t['/thermal-zones/z/trips/hot']={'phandle':prop(2),'temperature':prop(70000)}
     t['/cooler']={'phandle':prop(3),'#cooling-cells':prop(2)}
