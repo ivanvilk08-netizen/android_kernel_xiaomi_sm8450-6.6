@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 
-AMD_BASE = "6f8cff6878d021a70ec225a44e0b7a9099f859c5"
+AMD_BASE = "264c5ec491f56d0fea94a37e86b21b9ed78c453a"
 MODULE_BASE = "65014260f19ab34922f2a3a2069a90fc0191bf95"
 EXPECTED_FILES = {
     "patches/drivers/platform-waipio.patch": "a62aaa3663e24143839c2d759f3cf3edcd345ff5",
