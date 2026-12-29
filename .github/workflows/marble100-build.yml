@@ -351,9 +351,10 @@ jobs:
           python3 "$scripts/test91.py"
           python3 "$scripts/test90.py"
           python3 "$scripts/apply92.py"
-          python3 "$scripts/test92.py"
           python3 "$scripts/apply100.py"
           python3 "$scripts/test100.py"
+          python3 "$scripts/rebirth100.py"
+          python3 "$scripts/test92.py"
           if grep -REn 'config (SCHED_)?BORE|CONFIG_(SCHED_)?BORE([[:space:]]|$)' src/kernel/sched src/init/Kconfig; then
             echo 'Unexpected BORE implementation requires review'
             exit 1
@@ -481,4 +482,3 @@ jobs:
         run: |
           df -h "$RUNNER_TEMP"
           ccache -s || true
-

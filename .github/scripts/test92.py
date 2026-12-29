@@ -88,7 +88,9 @@ int main(void){
  p.active=1;p.panel_of_node=0;assert(!marble_skip_capped_backlight(&p));
  for(int i=0;i<16;i++){
   struct ufs_qcom_host h={i&1,0,i&2,i&4};
-  queued=0;ufs_monitor_enable(&h,!!(i&8));rearm(&h);
+  queued=0;ufs_monitor_enable(&h,!!(i&8));
+  assert(queued==(!(i&1)&&(i&8)&&(i&6)));
+  queued=0;rearm(&h);
   assert(queued==(!(i&1)&&(i&8)&&(i&6)));
   queued=0;ufs_monitor_enable(&h,false);ufs_monitor_arm(&h);assert(!queued);
  }
