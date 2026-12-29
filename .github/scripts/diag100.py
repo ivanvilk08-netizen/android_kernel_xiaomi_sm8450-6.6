@@ -22,7 +22,7 @@ def inventory():
     (out/'short-waits.json').write_text(json.dumps(rows,indent=2))
     print(len(rows),'short waits;',sum(r['ms']==5 and r['queue_nearby'] for r in rows),'5ms queue candidates')
     for r in rows:
-        if r['ms']==5 and r['queue_nearby'] and ('modules/' in r['file'] or 'ufs' in r['file']): print(r)
+        if r['ms']==5 and r['queue_nearby']: print(r)
 
 def configs():
     seed=Path('out/.config').read_bytes()
@@ -35,6 +35,7 @@ def configs():
         cfg=d/'.config'
         cfg.write_bytes(seed)
         args=['bash','src/scripts/config','--file',str(cfg)]
+        if key=='KASAN': args.extend(['-d','KASAN_HW_TAGS','-d','KASAN_SW_TAGS'])
         for other in options:
             if other!=key: args.extend(['-d',other])
         for option in ['DEBUG_KERNEL',key,*extra.split()]:
@@ -48,8 +49,43 @@ def configs():
         print(key,report[key],flush=True)
     (out/'effective.json').write_text(json.dumps(report,indent=2))
     assert seed==Path('out/.config').read_bytes()
-    if not all(report[k][k] for k in report):
+    if not all(all(v.values()) for v in report.values()):
         raise SystemExit('Some diagnostic profiles unavailable, see effective.json')
 if __name__=='__main__':
     inventory()
     configs()
+
+def analyze():
+    import shlex
+    d=Path('diag-KUNIT').resolve()
+    make=['make','-s','-j3','-C','src','O='+str(d),'ARCH=arm64','LLVM=1','LLVM_IAS=1']
+    targets=['drivers/ufs/host/ufs-qcom.o','drivers/devfreq/governor_msm_adreno_tz.o',
+             'drivers/block/zram/zram_drv.o','kernel/sched/walt/input-boost.o']
+    with (out/'sparse.log').open('w') as stream:
+        subprocess.run(make+['C=2','CHECK=sparse','lib/kunit/kunit-test.o',*targets],
+                       stdout=stream,stderr=subprocess.STDOUT,check=True)
+    rule=Path('src/scripts/coccinelle/misc/cond_no_effect.cocci')
+    assert rule.exists()
+    for target in targets:
+        obj=d/target
+        cmd=obj.with_name('.'+obj.name+'.cmd').read_text().splitlines()[0].split(':=',1)[1]
+        args=shlex.split(cmd.split(';')[0])
+        assert Path(args[0]).name=='clang'
+        args=[arg for arg in args[1:] if not arg.startswith(("-Wp,-M","-Werror","-flto","-fsanitize","-fno-sanitize","-fsplit-lto","-fvisibility"))]
+        i=args.index('-o')
+        del args[i:i+2]
+        args.remove('-c')
+        with (out/(obj.stem+'.clang.log')).open('w') as stream:
+            subprocess.run(['clang','--analyze','-Xanalyzer','-analyzer-output=text','-Wno-error',*args],
+                           cwd=d,stdout=stream,stderr=subprocess.STDOUT,check=True,timeout=240)
+        with (out/(obj.stem+'.spatch.log')).open('w') as stream:
+            subprocess.run(['spatch','--sp-file',str(rule),str(Path('src',target).with_suffix('.c')),
+                            '-D','report','--very-quiet'],stdout=stream,stderr=subprocess.STDOUT,
+                           check=True,timeout=120)
+        print('Analyzed',target)
+    for p in out.glob('*.log'):
+        print(p.name,p.stat().st_size)
+        print('\n'.join(l for l in p.read_text(errors='replace').splitlines() if 'warning:' in l or 'error:' in l)[:1500])
+
+if __name__=='__main__':
+    analyze()

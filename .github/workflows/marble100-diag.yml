@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends bc bison build-essential ccache flex gcc-aarch64-linux-gnu kmod libelf-dev libssl-dev libdw-dev liblz4-tool libzstd-dev pahole zlib1g-dev zstd rsync libncurses-dev jq python3-yaml python3-cryptography sparse
+          sudo apt-get install -y --no-install-recommends bc bison build-essential ccache flex gcc-aarch64-linux-gnu kmod libelf-dev libssl-dev libdw-dev liblz4-tool libzstd-dev pahole zlib1g-dev zstd rsync libncurses-dev jq python3-yaml python3-cryptography sparse coccinelle
           /usr/bin/python3 - <<'PY'
           import yaml, subprocess
           steps=yaml.safe_load(open('.github/workflows/marble100-build.yml'))['jobs']['kernel']['steps']
@@ -51,7 +51,7 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/marble"
           mkdir -p diagnostics
-          python3 "$GITHUB_WORKSPACE/diagnostics/.github/scripts/diag100.py"
+          python3 "$GITHUB_WORKSPACE/diagnostics/.github/scripts/diag100.py" || { tail -n 30 diagnostics/*.log || true; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
