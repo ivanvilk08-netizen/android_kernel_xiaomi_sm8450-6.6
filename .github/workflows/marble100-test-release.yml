@@ -1,0 +1,66 @@
+name: Publish verified Marble 100 test package
+on:
+  push:
+    branches: [work/marble100-amd]
+    paths: ['.github/workflows/marble100-test-release.yml']
+concurrency:
+  group: marble100-test-release
+  cancel-in-progress: false
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: marble-6.6.166-100-amd-hyperos-ota4
+      ZIP: Marble-6.6.166-100-AMD-HyperOS-OTA4.zip
+      BUILD: '52584517027'
+      DIAG: '52584606978'
+      PACKAGE: '52584607030'
+      BUILD_SHA: '8efeb12121105baa2a5b223e187e6f855a7574f9'
+      VERIFY_SHA: '5a38c4699818273d6cf86fd22befdd70e3b16fc2'
+      EXPECTED: 'b47841071a03043ef83271401ae1d8e999d2468ba0d025ee9fed179541316c11'
+      ART_ID: '18174765511'
+    steps:
+      - name: Require exact CI results and verify original artifact
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6
+          for spec in "$BUILD build $BUILD_SHA" "$DIAG diag $VERIFY_SHA" "$PACKAGE package $VERIFY_SHA"; do
+            read -r run kind sha <<< "$spec"
+            gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg sha "$sha" --arg path ".github/workflows/marble100-$kind.yml" '.head_sha==$sha and .head_branch=="work/marble100-amd" and .path==$path and .conclusion=="success"'
+            gh api "repos/$GH_REPO/actions/runs/$run/jobs" | jq -e '.jobs|length>0 and all(.conclusion=="success")'
+          done
+          gh api "repos/$GH_REPO/actions/runs/$PACKAGE/artifacts" > artifacts.json
+          digest=$(jq -er --arg id "$ART_ID" '[.artifacts[]|select((.id|tostring)==$id and .name=="marble100-review-only" and .expired==false)]|select(length==1)|.[0].digest|select(test("^sha256:[0-9a-f]{64}$"))|split(":")[1]' artifacts.json)
+          curl -fsSL --retry 4 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GH_REPO/actions/artifacts/$ART_ID/zip" -o bundle.zip
+          echo "$digest  bundle.zip" | sha256sum -c -
+          unzip -p bundle.zip "$ZIP" > "$ZIP"
+          echo "$EXPECTED  $ZIP" > SHA256SUMS
+          unzip -p bundle.zip SHA256SUMS | cmp - SHA256SUMS
+          sha256sum -c SHA256SUMS
+          unzip -tq "$ZIP"
+      - name: Publish one prerelease after draft readback
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq '.parents[0].sha')" = "$VERIFY_SHA"
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/work/marble100-amd" --jq .object.sha)" = "$GITHUB_SHA"
+          cat > notes.md <<END
+          **Experimental Marble 100 Rebirth for POCO F5 / Redmi Note 12 Turbo (marble) only.** One ZIP with Nova or Rootless and Skyward OTA4. No verified device boot, touch, OTG, thermal or battery results on HyperOS 3 or 4. Keep an external backup of all working partitions and a tested recovery route. Do not mix images or drivers from different packages.
+
+          Linux 6.6.166, AMD178B base 264c5ec. Changes since 92 include WALT wakeup handling, UFS vote retry and test bus unlock, short idle Adreno windows in battery and balanced profiles, ZRAM recompression, Wi-Fi REO completion processing, audio clock release and DSI doze recovery. Keeps the 92 DTBO and existing thermal and charging limits. See REBIRTH100.md for open experiments.
+
+          [Build](https://github.com/$GH_REPO/actions/runs/$BUILD) · [Diagnostics](https://github.com/$GH_REPO/actions/runs/$DIAG) · [Package checks](https://github.com/$GH_REPO/actions/runs/$PACKAGE)
+
+          SHA-256 \`$EXPECTED\`
+          END
+          gh release create "$TAG" --draft --prerelease --target "$GITHUB_SHA" --title "Marble 100 Rebirth • AMD HyperOS • Nova + Rootless • OTA4 • Test" --notes-file notes.md "$ZIP" SHA256SUMS
+          gh release download "$TAG" --dir verify
+          cmp SHA256SUMS verify/SHA256SUMS
+          (cd verify && sha256sum -c SHA256SUMS)
+          gh release edit "$TAG" --draft=false --prerelease
+          gh release view "$TAG" --json url,isDraft,isPrerelease,assets | jq -e --arg zip "$ZIP" 'select(.isDraft==false and .isPrerelease==true and ([.assets[].name]|sort)==([$zip,"SHA256SUMS"]|sort))|.url'
