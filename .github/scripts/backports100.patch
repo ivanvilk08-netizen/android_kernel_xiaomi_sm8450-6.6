@@ -1,0 +1,262 @@
+From c7daf06196e8f69f470565afecda46b6522d66b7
+Subject: BACKPORT: tcp: make probe0 timer handle expired user timeout
+--- a/net/ipv4/tcp_timer.c
++++ b/net/ipv4/tcp_timer.c
+@@ -45,7 +45,8 @@ static u32 tcp_clamp_rto_to_user_timeout(const struct sock *sk)
+ u32 tcp_clamp_probe0_to_user_timeout(const struct sock *sk, u32 when)
+ {
+ 	struct inet_connection_sock *icsk = inet_csk(sk);
+-	u32 remaining, user_timeout;
++	u32 user_timeout;
++	s32 remaining;
+ 	s32 elapsed;
+ 
+ 	user_timeout = READ_ONCE(icsk->icsk_user_timeout);
+@@ -56,7 +57,7 @@ u32 tcp_clamp_probe0_to_user_timeout(const struct sock *sk, u32 when)
+ 	if (unlikely(elapsed < 0))
+ 		elapsed = 0;
+ 	remaining = msecs_to_jiffies(user_timeout) - elapsed;
+-	remaining = max_t(u32, remaining, TCP_TIMEOUT_MIN);
++	remaining = max_t(int, remaining, TCP_TIMEOUT_MIN);
+ 
+ 	return min_t(u32, remaining, when);
+ }
+From 0761359ca0168a8eb08cdb93819ca94f861d0c3c
+Subject: sched/walt: Fix lost wakeup and pending stall in try_drain_rqs
+--- a/kernel/sched/walt/walt_halt.c
++++ b/kernel/sched/walt/walt_halt.c
+@@ -251,24 +251,26 @@ static int __ref try_drain_rqs(void *data)
+ 	unsigned long flags;
+ 
+ 	while (!kthread_should_stop()) {
+-		raw_spin_lock_irqsave(&walt_drain_pending_lock, flags);
+-		if (cpumask_weight(cpus_ptr)) {
+-			cpumask_t local_cpus;
++		cpumask_t local_cpus;
+ 
+-			cpumask_copy(&local_cpus, cpus_ptr);
++		raw_spin_lock_irqsave(&walt_drain_pending_lock, flags);
++		if (cpumask_empty(cpus_ptr)) {
++			set_current_state(TASK_INTERRUPTIBLE);
+ 			raw_spin_unlock_irqrestore(&walt_drain_pending_lock, flags);
++			schedule();
++			set_current_state(TASK_RUNNING);
++			continue;
++		}
+ 
+-			for_each_cpu(cpu, &local_cpus)
+-				cpu_drain_rq(cpu);
++		cpumask_copy(&local_cpus, cpus_ptr);
++		raw_spin_unlock_irqrestore(&walt_drain_pending_lock, flags);
+ 
+-			raw_spin_lock_irqsave(&walt_drain_pending_lock, flags);
+-			cpumask_andnot(cpus_ptr, cpus_ptr, &local_cpus);
++		for_each_cpu(cpu, &local_cpus)
++			cpu_drain_rq(cpu);
+ 
+-		}
++		raw_spin_lock_irqsave(&walt_drain_pending_lock, flags);
++		cpumask_andnot(cpus_ptr, cpus_ptr, &local_cpus);
+ 		raw_spin_unlock_irqrestore(&walt_drain_pending_lock, flags);
+-		set_current_state(TASK_INTERRUPTIBLE);
+-		schedule();
+-		set_current_state(TASK_RUNNING);
+ 	}
+ 
+ 	return 0;
+From 87090bb7311e02e3570fae4743a620d7c1b0722f
+Subject: firmware: qcom_scm: Return no level change when a DCVS update fails
+--- a/drivers/firmware/qcom_scm.c
++++ b/drivers/firmware/qcom_scm.c
+@@ -1615,7 +1615,8 @@ int qcom_scm_dcvs_update(int level, s64 total_time, s64 busy_time)
+ 
+ 	ret = qcom_scm_call_atomic(__scm->dev, &desc, &res);
+ 
+-	return ret ? : res.result[0];
++	/* The result is a level delta: an errno would be taken as one */
++	return ret ? 0 : res.result[0];
+ }
+ EXPORT_SYMBOL(qcom_scm_dcvs_update);
+ 
+@@ -1635,7 +1636,8 @@ int qcom_scm_dcvs_update_v2(int level, s64 total_time, s64 busy_time)
+ 
+ 	ret = qcom_scm_call(__scm->dev, &desc, &res);
+ 
+-	return ret ? : res.result[0];
++	/* The result is a level delta: an errno would be taken as one */
++	return ret ? 0 : res.result[0];
+ }
+ EXPORT_SYMBOL(qcom_scm_dcvs_update_v2);
+ 
+@@ -1657,7 +1659,8 @@ int qcom_scm_dcvs_update_ca_v2(int level, s64 total_time, s64 busy_time,
+ 
+ 	ret = qcom_scm_call(__scm->dev, &desc, &res);
+ 
+-	return ret ? : res.result[0];
++	/* The result is a level delta: an errno would be taken as one */
++	return ret ? 0 : res.result[0];
+ }
+ EXPORT_SYMBOL(qcom_scm_dcvs_update_ca_v2);
+ 
+From 5717f4bd6b74672f0bd374276ba81cc07f7e4bf7
+Subject: PM / suspend: Clear wakeups before running PM callbacks
+--- a/kernel/power/process.c
++++ b/kernel/power/process.c
+@@ -144,7 +144,6 @@ int freeze_processes(void)
+ 	if (!pm_freezing)
+ 		static_branch_inc(&freezer_active);
+ 
+-	pm_wakeup_clear(0);
+ 	pm_freezing = true;
+ 	error = try_to_freeze_tasks(true);
+ 	if (!error)
+--- a/kernel/power/suspend.c
++++ b/kernel/power/suspend.c
+@@ -594,6 +594,7 @@ static int enter_state(suspend_state_t state)
+ 	if (!mutex_trylock(&system_transition_mutex))
+ 		return -EBUSY;
+ 
++	pm_wakeup_clear(0);
+ 	if (state == PM_SUSPEND_TO_IDLE)
+ 		s2idle_begin();
+ 
+From 0165482910ff3379e293e381504e63b056c28e2c
+Subject: UPSTREAM: mm/page_alloc: count guard pages as free again when their buddy merges
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -997,10 +997,12 @@ static inline void __free_one_page(struct page *page,
+ 		 * Our buddy is free or it is CONFIG_DEBUG_PAGEALLOC guard page,
+ 		 * merge with it and move up one order.
+ 		 */
+-		if (page_is_guard(buddy))
++		if (page_is_guard(buddy)) {
+ 			clear_page_guard(zone, buddy, order);
+-		else
++			account_freepages(zone, 1 << order, migratetype);
++		} else {
+ 			__del_page_from_free_list(buddy, zone, order, buddy_mt);
++		}
+ 
+ 		if (unlikely(buddy_mt != migratetype)) {
+ 			/*
+From 6a1fe611bc8a41b78dba6496f50f22be372354fe
+Subject: UPSTREAM: f2fs: quota: fix stale lock holder on remount failure
+--- a/fs/f2fs/super.c
++++ b/fs/f2fs/super.c
+@@ -2484,7 +2484,8 @@ static int f2fs_remount(struct super_block *sb, int *flags, char *data)
+ 			if (!org_mount_opt.s_qf_names[i]) {
+ 				for (j = 0; j < i; j++)
+ 					kfree(org_mount_opt.s_qf_names[j]);
+-				return -ENOMEM;
++				err = -ENOMEM;
++				goto restore_holder;
+ 			}
+ 		} else {
+ 			org_mount_opt.s_qf_names[i] = NULL;
+@@ -2749,6 +2750,7 @@ static int f2fs_remount(struct super_block *sb, int *flags, char *data)
+ 	sbi->mount_opt = org_mount_opt;
+ 	sb->s_flags = old_sb_flags;
+ 
++restore_holder:
+ 	sbi->umount_lock_holder = NULL;
+ 	return err;
+ }
+From 76050d7c2fd155b4893572cdb00163d8ed720aa2
+Subject: UPSTREAM: f2fs: quota: fix quota flush failure during filesystem freeze
+--- a/fs/f2fs/super.c
++++ b/fs/f2fs/super.c
+@@ -1779,6 +1779,25 @@ int f2fs_sync_fs(struct super_block *sb, int sync)
+ 	return err;
+ }
+ 
++static int f2fs_sync_fs_super(struct super_block *sb, int sync)
++{
++	struct f2fs_sb_info *sbi = F2FS_SB(sb);
++	bool freeze_sync = sync &&
++			sb->s_writers.frozen == SB_FREEZE_PAGEFAULT;
++	int err;
++
++	/* freeze_super() holds s_umount for write during this sync pass. */
++	if (freeze_sync)
++		sbi->umount_lock_holder = current;
++
++	err = f2fs_sync_fs(sb, sync);
++
++	if (freeze_sync)
++		sbi->umount_lock_holder = NULL;
++
++	return err;
++}
++
+ static int f2fs_freeze(struct super_block *sb)
+ {
+ 	struct f2fs_sb_info *sbi = F2FS_SB(sb);
+@@ -3373,7 +3392,7 @@ static const struct super_operations f2fs_sops = {
+ #endif
+ 	.evict_inode	= f2fs_evict_inode,
+ 	.put_super	= f2fs_put_super,
+-	.sync_fs	= f2fs_sync_fs,
++	.sync_fs	= f2fs_sync_fs_super,
+ 	.freeze_fs	= f2fs_freeze,
+ 	.unfreeze_fs	= f2fs_unfreeze,
+ 	.statfs		= f2fs_statfs,
+From f500877fe25318f9d99565d70611376af371020d
+Subject: BACKPORT: erofs: skip sufficiently large global buffers when resizing
+--- a/fs/erofs/zutil.c
++++ b/fs/erofs/zutil.c
+@@ -78,6 +78,8 @@ int z_erofs_gbuf_growsize(unsigned int nrpages)
+ 
+ 	for (i = 0; i < z_erofs_gbuf_count; ++i) {
+ 		gbuf = &z_erofs_gbufpool[i];
++		if (gbuf->nrpages >= nrpages)
++			continue;
+ 		tmp_pages = kcalloc(nrpages, sizeof(*tmp_pages), GFP_KERNEL);
+ 		if (!tmp_pages)
+ 			goto out;
+From 2e4b6901ab319892c0f0028474824f54e20ff132
+Subject: UPSTREAM: PCI/ASPM: Use pcie_capability_clear_and_set_word() for ASPM disable/restore
+--- a/drivers/pci/pcie/aspm.c
++++ b/drivers/pci/pcie/aspm.c
+@@ -783,10 +783,10 @@ static void pcie_aspm_cap_init(struct pcie_link_state *link, int blacklist)
+ 	/* Disable L0s/L1 before updating L1SS config */
+ 	if (FIELD_GET(PCI_EXP_LNKCTL_ASPMC, child_lnkctl) ||
+ 	    FIELD_GET(PCI_EXP_LNKCTL_ASPMC, parent_lnkctl)) {
+-		pcie_capability_write_word(child, PCI_EXP_LNKCTL,
+-					   child_lnkctl & ~PCI_EXP_LNKCTL_ASPMC);
+-		pcie_capability_write_word(parent, PCI_EXP_LNKCTL,
+-					   parent_lnkctl & ~PCI_EXP_LNKCTL_ASPMC);
++		pcie_capability_clear_and_set_word(child, PCI_EXP_LNKCTL,
++					PCI_EXP_LNKCTL_ASPMC, 0);
++		pcie_capability_clear_and_set_word(parent, PCI_EXP_LNKCTL,
++						PCI_EXP_LNKCTL_ASPMC, 0);
+ 	}
+ 
+ 	/*
+@@ -816,8 +816,12 @@ static void pcie_aspm_cap_init(struct pcie_link_state *link, int blacklist)
+ 	/* Restore L0s/L1 if they were enabled */
+ 	if (FIELD_GET(PCI_EXP_LNKCTL_ASPMC, child_lnkctl) ||
+ 	    FIELD_GET(PCI_EXP_LNKCTL_ASPMC, parent_lnkctl)) {
+-		pcie_capability_write_word(parent, PCI_EXP_LNKCTL, parent_lnkctl);
+-		pcie_capability_write_word(child, PCI_EXP_LNKCTL, child_lnkctl);
++		pcie_capability_clear_and_set_word(parent, PCI_EXP_LNKCTL,
++					PCI_EXP_LNKCTL_ASPMC,
++					parent_lnkctl & PCI_EXP_LNKCTL_ASPMC);
++		pcie_capability_clear_and_set_word(child, PCI_EXP_LNKCTL,
++					PCI_EXP_LNKCTL_ASPMC,
++					child_lnkctl & PCI_EXP_LNKCTL_ASPMC);
+ 	}
+ 
+ 	/* Save default state */
+From 53e0fc5b9a2536b0c1364f7e815aaa93c432fbca
+Subject: display-drivers: sde: Use c_conn->encoder for panel event notifications
+--- a/qcom/opensource/display-drivers/msm/sde/sde_kms.c
++++ b/qcom/opensource/display-drivers/msm/sde/sde_kms.c
+@@ -1048,7 +1048,7 @@ static void _sde_kms_drm_check_dpms(struct drm_atomic_state *old_state,
+ 				continue;
+ 
+ 			panel_type = sde_encoder_is_primary_display(
+-				connector->encoder) ?
++				c_conn->encoder) ?
+ 				PANEL_EVENT_NOTIFICATION_PRIMARY :
+ 				PANEL_EVENT_NOTIFICATION_SECONDARY;
+ 
