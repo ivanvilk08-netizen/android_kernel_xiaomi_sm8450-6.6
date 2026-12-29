@@ -28,3 +28,17 @@ assert [row[-2:] for row in freq]==[(150,5),(200,15),(200,1)]
 assert not loss and waits[0][-1]==1 and moves[0][-2:]==(2,2)
 assert timers[0][-1]==5 and stalls[0][-2:]==(5,5)
 print('Trace metric fixtures passed')
+db.executescript("""
+CREATE TABLE ftrace_event(id,ts,name,arg_set_id,utid);
+CREATE TABLE args(arg_set_id,key,display_value);
+INSERT INTO args VALUES(1,'function','X'),(1,'timer','abc'),(2,'name','audio'),(3,'name','display');
+INSERT INTO ftrace_event VALUES(10,100,'wakeup_source_activate',2,1),
+ (11,200,'wakeup_source_deactivate',2,1),(12,34000000000,'wakeup_source_activate',3,1),
+ (13,200,'rpm_resume',2,1);
+""")
+db.executemany("INSERT INTO ftrace_event VALUES(?,?,'timer_expire_entry',1,1)",[(n,n*5000000) for n in range(6)])
+queries = Path(__file__).with_name('power100.sql').read_text().split(';')
+coverage,loss,repeats,active,callers=[db.execute(q).fetchall() for q in queries if q.strip()]
+assert repeats==[('timer_expire_entry',1,5,5,5)]
+assert active==[('display',1000)] and callers[0][3]=='audio'
+print('Power trace metric fixtures passed')
