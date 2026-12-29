@@ -1,0 +1,488 @@
+name: Marble 101 Genesis AMD Linux 6.6.166 kernel build
+# Source overlays are verified using Git blob SHA-1 (header + bytes).
+
+on:
+  push:
+    branches: [work/marble101-genesis]
+    paths: ['.github/workflows/marble101-build.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marble-amd-full-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  kernel:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [rootless, nova]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    env:
+      VARIANT: ${{ matrix.variant }}
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 2G
+      KBUILD_BUILD_USER: build
+      KBUILD_BUILD_HOST: marble
+      KBUILD_BUILD_VERSION: '4'
+      KBUILD_BUILD_TIMESTAMP: 'Tue Dec 22 00:00:00 UTC 2026'
+      SOURCE_DATE_EPOCH: '1797897600'
+      LC_ALL: C
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned AMD build base
+        uses: actions/checkout@v4
+        with:
+          repository: AMD178B/Marble-6.6-Porting
+          ref: 264c5ec491f56d0fea94a37e86b21b9ed78c453a
+          path: amd
+          persist-credentials: false
+
+      - name: Prepare disposable runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux ]]
+          free_kib() { df -Pk "$RUNNER_TEMP" | awk 'NR==2{print $4}'; }
+          before=$(free_kib)
+          sudo rm -rf -- /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          if (( $(free_kib) - before < 25*1024*1024 )); then
+            sudo rm -rf -- /opt/hostedtoolcache /usr/local/share/boost /opt/google/chrome /usr/share/swift
+          fi
+          released=$(( $(free_kib) - before ))
+          echo "Reclaimed $((released / 1024)) MiB"
+          if (( $(awk '/^MemAvailable:/{print $2}' /proc/meminfo) < 12*1024*1024 )); then
+            swap="$RUNNER_TEMP/marble.swap"
+            sudo install -m 600 /dev/null "$swap"
+            sudo fallocate -l 12G "$swap"
+            sudo mkswap "$swap"
+            sudo swapon "$swap"
+          fi
+          free -h
+          df -h "$RUNNER_TEMP"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bc bison build-essential ccache cmake flex \
+            gcc-aarch64-linux-gnu kmod libelf-dev libssl-dev libdw-dev liblz4-tool libzstd-dev pahole \
+            zlib1g-dev zstd rsync libncurses-dev jq python3 python3-cryptography openssl
+
+      - name: Apply reviewed AMD Marble overlay and preserve pinned module base
+        working-directory: amd
+        run: |
+          set -euo pipefail
+          python3 ../.github/scripts/apply_amd_marble_overlay.py --amd .
+          echo '8600d7b45a4a71fd96beb5a664a85c3b3b0dd6d4729f1ab3c5a06398131e0aae  patches/nova/nova-builtin-new-maintenance.patch' | sha256sum -c -
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          p=Path('config/upstream-lock.json')
+          lock=json.loads(p.read_text())
+          pins={'kernel':'828187e31c110a2b29df6927cf7e07aaaf287242','vendor_modules':'65014260f19ab34922f2a3a2069a90fc0191bf95','device_trees':'5d1f51925eacddb7425daa2b87f2724ae6abb473'}
+          for key,rev in pins.items():
+              entry=lock['sources'][key]
+              assert entry['revision']==rev and entry['url'].startswith('https://github.com/tgiraud2007/')
+              print(key,entry['url'],rev)
+          assert lock['kernel_release']=='6.6.165-4k-marble-r1'
+          lock['kernel_release']='6.6.166-4k-marble-r1'
+          lock['stable82']=dict(tag='v6.6.166',commit='92d8838b168bf8ed26c1ac4cc2704287f121cb75',merged_tree='5a9c79c5f07c7fd947d724eb718d48ddc1c40aa8')
+          p.write_text(json.dumps(lock,indent=2)+'\n')
+          p=Path('ci/marble-sources.sh')
+          s=p.read_text()
+          a="grep -qx 'SUBLEVEL = 165' src/Makefile"
+          assert s.count(a)==1
+          p.write_text(s.replace(a,a+'''
+          bash "$GITHUB_WORKSPACE/.github/scripts/stable82.sh"
+          test "$(git -C src write-tree)" = 5a9c79c5f07c7fd947d724eb718d48ddc1c40aa8
+          '''.rstrip()))
+          p=Path('ci/marble_kmi.py')
+          s=p.read_text()
+          assert s.count('6.6.165-4k-marble-r1')==1
+          s=s.replace('6.6.165-4k-marble-r1','6.6.166-4k-marble-r1')
+          marker='    reserved = FROZEN.with_name'
+          assert s.count(marker)==1
+          p.write_text(s.replace(marker,'''    # New version contract only for complete 166 module sets.
+              digest = lambda obj: hashlib.sha256(json.dumps(obj,sort_keys=True).encode()).hexdigest()
+              require(digest(frozen) == "e18b8d9e29a57f561aef1ddce0d5f11d38af1668d59cb614c703d0d558098d04", "165 contract")
+              delta = REPO.parent / ".github/scripts/kmi166.tsv"
+              changed = set()
+              for line in delta.read_text().splitlines():
+                  name, before, after, *kind = line.split()
+                  require(name not in changed and frozen[name] == [before,*kind] and before != after, name)
+                  changed.add(name)
+                  frozen[name] = [after,*kind]
+              require(len(changed)==256, "incomplete 166 contract")
+              for row in rows:
+                  require(len(row["used"]) == 3428 and digest(row["used"]) == "73c02086b382397ffdf0671e8e211edab8a4f989d122d59ed2284b0dc1c47dcb", "166 import contract")
+              print("166 only: verified 256 changed CRCs against 165 and all 3428 imports")
+          '''+marker))
+          PY
+          git diff --check
+          git diff -- config/upstream-lock.json ci/marble-sources.sh
+
+      - name: Build pinned DTC and verify signed DTBO before kernel build
+        working-directory: amd
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/dtc-1.7.2"
+          git init -q "$src"
+          for url in https://git.kernel.org/pub/scm/utils/dtc/dtc.git https://kernel.googlesource.com/pub/scm/utils/dtc/dtc; do
+            git -C "$src" fetch --depth=1 "$url" refs/tags/v1.7.2:refs/tags/v1.7.2 && break
+          done
+          git -C "$src" checkout --detach v1.7.2
+          test "$(git -C "$src" rev-parse HEAD)" = 2d10aa2afe35527728db30b35ec491ecb6959e5c
+          make -C "$src" -j2 NO_PYTHON=1 NO_YAML=1 dtc
+          "$src/dtc" --version | grep -E 'DTC 1\.7\.2([^0-9]|$)'
+          /usr/bin/python3 ci/dtbo.py "$src/dtc" "$RUNNER_TEMP/verified-dtbo.img"
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: marble66-${{ matrix.variant }}-${{ runner.os }}-${{ hashFiles('amd/config/upstream-lock.json', 'amd/config/nova-lock.json', 'amd/config/kernels/*') }}-${{ github.sha }}
+          restore-keys: |
+            marble66-${{ matrix.variant }}-${{ runner.os }}-${{ hashFiles('amd/config/upstream-lock.json', 'amd/config/nova-lock.json', 'amd/config/kernels/*') }}-
+
+      - name: Restore pinned sources and AOSP Clang
+        working-directory: amd
+        run: bash ci/marble-sources.sh
+
+      - name: Apply WALT input QoS fix and exercise shared policies
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/marble/src"
+          patch="$GITHUB_WORKSPACE/patches/kernel/walt-input-qos.patch"
+          git -C "$src" apply --check "$patch"
+          git -C "$src" apply "$patch"
+          sed -n '/^int input_boost_init(void)/,/^}/p' "$src/kernel/sched/walt/input-boost.c" > init.c
+          sed '/@INIT@/{r init.c
+          d;}' .github/scripts/walt-qos.c.in > test-qos.c
+          gcc -Wall -Werror test-qos.c -o test-qos
+          ./test-qos
+
+      - name: Apply and test Marble 70 power policies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          patch="$GITHUB_WORKSPACE/.github/marble70/power.patch"
+          git apply --check "$patch"
+          git apply "$patch"
+          python3 "$GITHUB_WORKSPACE/.github/marble70/test.py" .
+
+      - name: Apply Marble 71 profiles and exercise ZRAM and UFS boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble/src"
+          patch="$GITHUB_WORKSPACE/.github/marble71-src/balanced.patch"
+          git apply --check "$patch"
+          git apply "$patch"
+          python3 "$GITHUB_WORKSPACE/.github/marble71-src/test.py" .
+
+      - name: Apply and test Marble 72 DBV and power changes
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          python3 "$GITHUB_WORKSPACE/.github/marble72-src/apply.py" .
+          python3 "$GITHUB_WORKSPACE/.github/marble72-src/test.py" .
+          git -C src diff --check
+          git -C modules diff --check
+
+      - name: Apply Marble 73 Goodix and WALT source fixes
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          patch="$GITHUB_WORKSPACE/.github/marble73-src/touch.patch"
+          git apply --check "$patch"
+          git apply "$patch"
+          python3 "$GITHUB_WORKSPACE/.github/marble73-src/test.py"
+          git -C src diff --check
+          git -C modules diff --check
+
+      - name: Apply Marble 74 CPU and GPU changes, pair ZRAM bios and test swipe traces
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          patch="$GITHUB_WORKSPACE/.github/marble74-src/feed.patch"
+          git apply --check "$patch"
+          git apply "$patch"
+          python3 "$GITHUB_WORKSPACE/.github/marble74-src/zram.py"
+          python3 "$GITHUB_WORKSPACE/.github/marble74-src/test.py"
+          git -C src diff --check
+
+      - name: Validate Marble coordinate scaling and GPU decisions
+        run: |
+          cd "$RUNNER_TEMP/marble"
+          patch="$GITHUB_WORKSPACE/.github/scripts/fix76.patch"
+          git apply --check "$patch"
+          git apply "$patch"
+          python3 "$GITHUB_WORKSPACE/.github/scripts/test76.py"
+          git -C src diff --check
+          git -C modules diff --check
+
+      - name: Test Marble 77 input, power and display changes
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          scripts="$GITHUB_WORKSPACE/.github/scripts"
+          git apply --check "$scripts/fix77.patch"
+          git apply "$scripts/fix77.patch"
+          python3 "$scripts/test77.py"
+          python3 "$scripts/test76.py"
+          python3 "$scripts/../marble74-src/test.py"
+          git -C src diff --check
+          git -C modules diff --check
+
+      - name: Validate mixed video streams, ZRAM and panel idle state
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          scripts="$GITHUB_WORKSPACE/.github/scripts"
+          git apply --check "$scripts/fix78.patch"
+          git apply "$scripts/fix78.patch"
+          python3 "$scripts/test78.py"
+          python3 "$scripts/regress77.py"
+          python3 "$scripts/test77.py"
+          python3 "$scripts/../marble74-src/test.py"
+          git -C src diff --check
+          git -C modules diff --check
+
+      - name: Check touch lifecycle, WALT, GPU voting and AOD
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          scripts="$GITHUB_WORKSPACE/.github/scripts"
+          git apply --check "$scripts/fix79.patch"
+          git apply "$scripts/fix79.patch"
+          python3 "$scripts/test79.py"
+          python3 "$scripts/test78.py"
+          python3 "$scripts/../marble74-src/test.py"
+          git -C src diff --check
+          git -C modules diff --check
+
+      - name: Compare Marble 79 and 80 video, swap and GPU behavior
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          scripts="$GITHUB_WORKSPACE/.github/scripts"
+          python3 "$scripts/test80.py" baseline
+          git apply --check "$scripts/fix80.patch"
+          git apply "$scripts/fix80.patch"
+          python3 "$scripts/test80.py"
+          python3 "$scripts/test79.py"
+          python3 "$scripts/test78.py"
+          python3 "$scripts/regress77.py"
+          python3 "$scripts/test76.py"
+          python3 "$scripts/../marble74-src/test.py"
+          git -C src diff --check
+          git -C modules diff --check
+
+      - name: Test OTG roles, offline CPU votes and UFS error handling
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          scripts="$GITHUB_WORKSPACE/.github/scripts"
+          python3 "$scripts/test81.py" baseline
+          git apply --check "$scripts/fix81.patch"
+          git apply "$scripts/fix81.patch"
+          python3 "$scripts/test81.py"
+          git -C src diff --check
+          git -C modules diff --check
+
+      - name: Replay upstream WLAN tests and verify single application
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          w="$GITHUB_WORKSPACE/amd"
+          python3 "$w/ci/check-wlan-recovery.py" modules
+          for n in recovery rx-flush qmi-vote tx-ac-threshold on-retry; do
+            test "$(grep -Fc "git -C modules apply \"\$repo/patches/drivers/marble-wlan-$n.patch\"" "$w/ci/marble-sources.sh")" = 1
+          done
+          git -C modules apply --whitespace=error-all "$GITHUB_WORKSPACE/.github/scripts/vendor83.patch"
+          git -C modules diff --check
+          cd modules/qcom/opensource
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("touch-drivers/goodix_berlin_driver/goodix_brl_spi.c").read_text()
+          assert s.count("mutex_lock(&spi_data->spi_lock)")==s.count("mutex_unlock(&spi_data->spi_lock)")==3
+          assert s.count("len <= GOODIX_SPI_BUF_SIZE -")==3
+          d=Path("display-drivers/msm/sde/sde_connector.c").read_text()
+          fn=d.split("static int _sde_connector_update_dirty_properties(",1)[1].split("\n}",1)[0]
+          assert fn.index('mutex_unlock(&c_conn->property_info.property_lock)')<fn.index('backlight_device_set_brightness(')
+          assert 'return lp_rc;' in fn
+          assert "sde_marble_aod_sync_thermal(c_conn);" in d and "backlight_update_status(bd);" in d
+          rx=Path("wlan/qca-wifi-host-cmn/dp/wifi3.0/dp_main.c").read_text().split("dp_request_rx_hw_stats(struct cdp_soc_t *soc_hdl",1)[1].split("\n}",1)[0]
+          assert rx.index('hif_pm_runtime_get_sync(')<rx.index('rx_hw_stats = qdf_mem_malloc')<rx.index('if (rtpm_held)')<rx.index('hif_pm_runtime_put(')
+          print("Marble 83 driver checks passed")
+          PY
+
+      - name: Verify AMD source identities and backport the Bluetooth HAL layout
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          test "$(git -C src rev-parse HEAD)" = 828187e31c110a2b29df6927cf7e07aaaf287242
+          test "$(git -C modules rev-parse HEAD)" = 65014260f19ab34922f2a3a2069a90fc0191bf95
+          scripts="$GITHUB_WORKSPACE/.github/scripts"
+          python3 "$scripts/bt88.py"
+          sed 's/marble86:/marble101:/g' "$scripts/hyper86.py" > hyper100.py
+          python3 hyper100.py
+          git apply --check "$scripts/display87.patch"
+          git apply "$scripts/display87.patch"
+          python3 "$scripts/test_display87.py"
+          python3 "$scripts/apply89.py"
+          python3 "$scripts/test89.py"
+          git -C modules apply --check --whitespace=error-all "$scripts/vendor90.patch"
+          git -C modules apply --whitespace=error-all "$scripts/vendor90.patch"
+          python3 "$scripts/apply90.py"
+          python3 "$scripts/test90.py"
+          git -C src apply --whitespace=error-all "$scripts/src91.patch"
+          git -C modules apply --whitespace=error-all "$scripts/modules91.patch"
+          python3 "$scripts/apply91.py"
+          python3 "$scripts/test91.py"
+          python3 "$scripts/test90.py"
+          python3 "$scripts/apply92.py"
+          python3 "$scripts/apply100.py"
+          python3 "$scripts/test100.py"
+          python3 "$scripts/rebirth100.py"
+          python3 "$scripts/testbus100.py"
+          python3 "$scripts/test92.py"
+          python3 "$scripts/apply101.py"
+          if grep -REn 'config (SCHED_)?BORE|CONFIG_(SCHED_)?BORE([[:space:]]|$)' src/kernel/sched src/init/Kconfig; then
+            echo 'Unexpected BORE implementation requires review'
+            exit 1
+          fi
+          echo 'BORE not found in scheduler and init Kconfig, retaining WALT'
+          git -C src diff --check
+          git -C modules diff --check
+
+      - name: Upload ThinLTO source checksum diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: marble66-thinlto-source-checksums-${{ matrix.variant }}-${{ github.sha }}
+          path: ${{ runner.temp }}/thinlto-sources.actual.sha256
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Build Image and in-tree modules
+        working-directory: amd
+        run: |
+          clang --version
+          export CCACHE_BASEDIR="$RUNNER_TEMP/marble"
+          ccache -z
+          root="$RUNNER_TEMP/marble"
+          bash "$root/src/scripts/config" --file "$root/out/.config" -e EROFS_FS_ZIP_DEFLATE -e EROFS_FS_ZIP_LZMA
+          python3 -u ci/marble-build.py --kernel
+          grep -qx CONFIG_EROFS_FS_ZIP_DEFLATE=y "$root/out/.config"
+          grep -qx CONFIG_EROFS_FS_ZIP_LZMA=y "$root/out/.config"
+
+      - name: Record effective kernel policies and source changes
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/marble"
+          mkdir -p ../audit101
+          python3 "$GITHUB_WORKSPACE/.github/scripts/policies100.py" out/.config "$VARIANT" > ../audit101/policies.json
+          cat ../audit101/policies.json
+          for d in src modules; do
+            git -C "$d" diff HEAD --stat > "../audit101/$d.stat"
+          done
+          cp out/.config ../audit101/kernel.config
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audit101-${{ matrix.variant }}-${{ github.sha }}
+          path: ${{ runner.temp }}/audit101
+          if-no-files-found: error
+      - name: Check Nova built-in symbols
+        if: env.VARIANT == 'nova'
+        working-directory: amd
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/marble/out"
+          for want in CONFIG_KSU_SUSFS=y CONFIG_KSU_SUSFS_INLINE_HOOK=y CONFIG_KPM=y CONFIG_KSU_MANUAL_HOOK=y; do
+            grep -qx "$want" "$out/.config"
+          done
+          test -s "$out/System.map"
+          for sym in ksu_init ksu_handle_setresuid susfs_init susfs_add_sus_path sukisu_kpm_bridge sukisu_compact_find_symbol __arm64_sys_truncate; do
+            grep -Eq " [TtDdBbRr] ${sym}(\.llvm\.[0-9]+)?$" "$out/System.map"
+          done
+
+      - name: Apply KernelPatch to the Nova Image
+        if: env.VARIANT == 'nova'
+        working-directory: amd
+        run: python3 -u ci/marble-kpm.py
+
+      - name: Check Image certificate and signing key
+        working-directory: amd
+        run: python3 -u ci/marble-verify.py --cert-only
+
+      - name: Build external driver groups
+        working-directory: amd
+        run: |
+          export CCACHE_BASEDIR="$RUNNER_TEMP/marble"
+          python3 -u ci/marble-build.py --external
+
+      - name: Sign all modules and verify CMS against the Image certificate
+        working-directory: amd
+        run: python3 -u ci/marble-verify.py
+
+      - name: Check Marble 6.6 vendor KMI
+        working-directory: amd
+        run: |
+          python3 -B ci/test_marble_kmi.py
+          python3 -B ci/marble_kmi.py "$RUNNER_TEMP/marble/artifacts" --out "$RUNNER_TEMP/kmi.json"
+          echo "Runtime module cross-load on device remains untested." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record 165 to 166 interface differences for review
+        if: always()
+        run: |
+          test -s "$RUNNER_TEMP/kmi.json"
+          python3 - "$RUNNER_TEMP/kmi.json" <<'PY'
+          import hashlib,json,sys
+          r=json.load(open(sys.argv[1]))
+          for c in r['checks']:
+              print("KMI_REVIEW",json.dumps(c,sort_keys=True))
+          row,=r["sets"]
+          print("IMPORT_DIGEST",hashlib.sha256(json.dumps(row["used"],sort_keys=True).encode()).hexdigest())
+          print("ADDED",row["additional_kernel_imports"])
+          assert r['checks'][0]['kmi']=='STATIC_MATCH'
+          PY
+
+      - name: Upload Image, modules, certificate and KMI report
+        uses: actions/upload-artifact@v4
+        with:
+          name: marble66-166-${{ matrix.variant }}-${{ github.sha }}
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/marble/artifacts/dtbo.img
+            ${{ runner.temp }}/marble/artifacts/early.tar.zst
+            ${{ runner.temp }}/marble/artifacts/Image
+            ${{ runner.temp }}/marble/artifacts/.config
+            ${{ runner.temp }}/marble/artifacts/System.map
+            ${{ runner.temp }}/marble/artifacts/Module.symvers
+            ${{ runner.temp }}/marble/artifacts/modules.tar.zst
+            ${{ runner.temp }}/marble/artifacts/modules.sha256
+            ${{ runner.temp }}/marble/artifacts/certs/signing_key.x509
+            ${{ runner.temp }}/marble/artifacts/verified-modules.tsv
+            ${{ runner.temp }}/marble/artifacts/SHA256SUMS
+            ${{ runner.temp }}/kmi.json
+
+      - name: Resource usage
+        if: always()
+        run: |
+          df -h "$RUNNER_TEMP"
+          ccache -s || true
+
+

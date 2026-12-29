@@ -1,0 +1,147 @@
+From e2338615fccf82d983108d96e18f2547721edb3f
+Author: Joshaby <jose.azevedo@academico.ifpb.edu.br>
+Subject: usb: typec: ucsi: Keep all connector status flags in ucsi_check_connection
+Source: https://github.com/Evolution-X-Devices/kernel_xiaomi_sm8450/commit/e2338615fccf82d983108d96e18f2547721edb3f
+
+--- a/drivers/usb/typec/ucsi/ucsi.c
++++ b/drivers/usb/typec/ucsi/ucsi.c
+@@ -842,7 +842,7 @@ static void ucsi_partner_change(struct ucsi_connector *con)
+ 
+ static int ucsi_check_connection(struct ucsi_connector *con)
+ {
+-	u8 prev_flags = con->status.flags;
++	u16 prev_flags = con->status.flags;
+ 	u64 command;
+ 	int ret;
+ 
+
+From e07fba55f61f7fc65fea25d59f59b197d4ce837a
+Author: Zhao Gongyi <zhaogongyi@bytedance.com>
+Subject: UPSTREAM: arm64/mm: restrict transparent contpte mappings to valid PTEs
+Source: https://github.com/Evolution-X-Devices/kernel_xiaomi_sm8450/commit/e07fba55f61f7fc65fea25d59f59b197d4ce837a
+
+--- a/arch/arm64/include/asm/pgtable.h
++++ b/arch/arm64/include/asm/pgtable.h
+@@ -1216,6 +1216,9 @@ extern void ptep_modify_prot_commit(struct vm_area_struct *vma,
+  * The contpte APIs are used to transparently manage the contiguous bit in ptes
+  * where it is possible and makes sense to do so. The PTE_CONT bit is considered
+  * a private implementation detail of the public ptep API (see below).
++ * Single-PTE transparent contpte helpers use pte_valid_cont() to identify
++ * grouped PTEs; explicit contiguous-encoding users such as hugetlb manage
++ * their entries separately.
+  */
+ extern void __contpte_try_fold(struct mm_struct *mm, unsigned long addr,
+ 				pte_t *ptep, pte_t pte);
+--- a/arch/arm64/mm/contpte.c
++++ b/arch/arm64/mm/contpte.c
+@@ -249,8 +249,10 @@ void contpte_set_ptes(struct mm_struct *mm, unsigned long addr,
+ 	 */
+ 	VM_WARN_ON(nr == 1);
+ 
+-	if (!mm_is_user(mm))
++	if (!mm_is_user(mm) || !pte_valid(pte)) {
++		VM_WARN_ON_ONCE(!pte_valid(pte) && pte_cont(pte));
+ 		return __set_ptes(mm, addr, ptep, pte, nr);
++	}
+ 
+ 	end = addr + (nr << PAGE_SHIFT);
+ 	pfn = pte_pfn(pte);
+
+From 5ece82a08a0429f4ef3b13d1a0b922f0bdca360a
+Author: David Hildenbrand (Arm) <david@kernel.org>
+Subject: BACKPORT: mm/userfaultfd: only allocate anon_vma in CoW mappings
+Source: https://github.com/Evolution-X-Devices/kernel_xiaomi_sm8450/commit/5ece82a08a0429f4ef3b13d1a0b922f0bdca360a
+
+--- a/mm/hugetlb.c
++++ b/mm/hugetlb.c
+@@ -5077,17 +5077,25 @@ int copy_hugetlb_page_range(struct mm_struct *dst, struct mm_struct *src,
+ 		raw_write_seqcount_begin(&src->write_protect_seq);
+ 	} else {
+ 		/*
+-		 * For shared mappings the vma lock must be held before
+-		 * calling hugetlb_walk() in the src vma. Otherwise, the
+-		 * returned ptep could go away if part of a shared pmd and
+-		 * another thread calls huge_pmd_unshare.
++		 * Shared mappings only need copying when we could have
++		 * information stored in page tables (e.g., userfaultfd PTE
++		 * bits or markers), which is incompatible with PMD sharing.
++		 * Still take the hugetlb VMA lock for now to satisfy
++		 * hugetlb_walk()'s locking requirements.
+ 		 */
+ 		hugetlb_vma_lock_read(src_vma);
+ 	}
+ 
+ 	last_addr_mask = hugetlb_mask_last_page(h);
+ 	for (addr = src_vma->vm_start; addr < src_vma->vm_end; addr += sz) {
+ 		spinlock_t *src_ptl, *dst_ptl;
++
++		if (WARN_ON_ONCE(want_pmd_share(src_vma, addr) ||
++				 want_pmd_share(dst_vma, addr))) {
++			ret = -EINVAL;
++			break;
++		}
++
+ 		src_pte = hugetlb_walk(src_vma, addr, sz);
+ 		if (!src_pte) {
+ 			addr |= last_addr_mask;
+@@ -5099,14 +5107,6 @@ int copy_hugetlb_page_range(struct mm_struct *dst, struct mm_struct *src,
+ 			break;
+ 		}
+ 
+-#ifdef CONFIG_HUGETLB_PMD_PAGE_TABLE_SHARING
+-		/* If the pagetables are shared, there is nothing to do */
+-		if (ptdesc_pmd_is_shared(virt_to_ptdesc(dst_pte))) {
+-			addr |= last_addr_mask;
+-			continue;
+-		}
+-#endif
+-
+ 		dst_ptl = huge_pte_lock(h, dst, dst_pte);
+ 		src_ptl = huge_pte_lockptr(h, src, src_pte);
+ 		spin_lock_nested(src_ptl, SINGLE_DEPTH_NESTING);
+--- a/mm/userfaultfd.c
++++ b/mm/userfaultfd.c
+@@ -48,8 +48,7 @@ struct vm_area_struct *find_vma_and_prepare_anon(struct mm_struct *mm,
+ 	vma = vma_lookup(mm, addr);
+ 	if (!vma)
+ 		vma = ERR_PTR(-ENOENT);
+-	else if (!(vma->vm_flags & VM_SHARED) &&
+-		 unlikely(anon_vma_prepare(vma)))
++	else if (is_cow_mapping(vma->vm_flags) && unlikely(anon_vma_prepare(vma)))
+ 		vma = ERR_PTR(-ENOMEM);
+ 
+ 	return vma;
+@@ -77,7 +76,7 @@ static struct vm_area_struct *uffd_lock_vma(struct mm_struct *mm,
+ 		 * We know we're going to need to use anon_vma, so check
+ 		 * that early.
+ 		 */
+-		if (!(vma->vm_flags & VM_SHARED) && unlikely(!vma->anon_vma))
++		if (is_cow_mapping(vma->vm_flags) && unlikely(!vma->anon_vma))
+ 			vma_end_read(vma);
+ 		else
+ 			return vma;
+
+From 90d666283ac8be5b2531e265224ac9f7042f389d
+Author: Longlong Xia <xialonglong@kylinos.cn>
+Subject: UPSTREAM: mm/zswap: enable zswap_ever_enabled in zswap_pool_create()
+Source: https://github.com/Evolution-X-Devices/kernel_xiaomi_sm8450/commit/90d666283ac8be5b2531e265224ac9f7042f389d
+
+--- a/mm/zswap.c
++++ b/mm/zswap.c
+@@ -780,6 +780,8 @@ static struct zswap_pool *zswap_pool_create(char *type, char *compressor)
+ 
+ 	zswap_pool_debug("created", pool);
+ 
++	static_branch_enable(&zswap_ever_enabled);
++
+ 	return pool;
+ 
+ error:
+@@ -1624,7 +1626,6 @@ static int zswap_setup(void)
+ 			zpool_get_type(pool->zpools[0]));
+ 		list_add(&pool->list, &zswap_pools);
+ 		zswap_has_pool = true;
+-		static_branch_enable(&zswap_ever_enabled);
+ 	} else {
+ 		pr_err("pool creation failed\n");
+ 		zswap_enabled = false;
