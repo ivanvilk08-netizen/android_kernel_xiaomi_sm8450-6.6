@@ -227,7 +227,7 @@ jobs:
           RS
           } > decoder/src/main.rs
           cargo build --manifest-path decoder/Cargo.toml --release
-      - name: Install OTA4 with kernel matched drivers and verify 92 DTBO on 88 through 91 bases
+      - name: Install OTA4 with kernel matched drivers and check 88/92 module deltas and DTBO migration
         working-directory: .github/recovery68r2
         run: |
           set -euo pipefail

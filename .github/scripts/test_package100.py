@@ -39,9 +39,13 @@ with zipfile.ZipFile(sys.argv[1]) as z:
             assert before.keys()==after.keys()
             delta = sorted(k for k in before if before[k]!=after[k])
             print(v,'executable-section changes from 92:',delta)
-            assert {'msm_drm','goodix_ts'} <= set(delta),delta
-            assert any('wlan' in k or 'qca_cld' in k for k in delta),delta
-            assert any('va_macro' in k or 'lpass' in k for k in delta),delta
+            # sky100 checks the new Goodix log marker and the recovery copy.
+            # The 92 -> 100 marker changes rodata, not executable sections.
+            assert before['goodix_ts'] == after['goodix_ts']
+            assert older['goodix_ts'] != after['goodix_ts']
+            expected = {'lpass_cdc_va_macro_dlkm', 'msm_drm', 'qca_cld3_qca6490',
+                        'qcom_scm', 'sched_walt'}
+            assert set(delta) == expected, (v, set(delta) ^ expected)
             if v=='nova': nova_delta=delta
             else: assert delta==nova_delta
         import json
