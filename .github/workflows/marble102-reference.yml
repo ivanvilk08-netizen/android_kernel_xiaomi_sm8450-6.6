@@ -1,0 +1,56 @@
+name: Marble 102 reference source review
+on:
+  push:
+    branches: [work/marble102]
+    paths: ['.github/workflows/marble102-reference.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      VARIANT: rootless
+      LC_ALL: C
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 56aa826bb3185c016cbbf98cff18a08a40efcbe3
+          sparse-checkout: |
+            .github
+            patches
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: diagnostics
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: AMD178B/Marble-6.6-Porting
+          ref: 264c5ec491f56d0fea94a37e86b21b9ed78c453a
+          path: amd
+          persist-credentials: false
+      - name: Replay only the pinned rootless source preparation
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bc bison build-essential ccache flex gcc-aarch64-linux-gnu kmod libelf-dev libssl-dev libdw-dev liblz4-tool libzstd-dev pahole zlib1g-dev zstd rsync libncurses-dev jq python3-yaml python3-cryptography sparse coccinelle
+          /usr/bin/python3 - <<'PY'
+          import yaml, subprocess
+          steps=yaml.safe_load(open('.github/workflows/marble101-build.yml'))['jobs']['kernel']['steps']
+          start=next(i for i,s in enumerate(steps) if s.get('name','').startswith('Restore pinned sources'))
+          end=next(i for i,s in enumerate(steps) if s.get('name','').startswith('Upload ThinLTO'))
+          overlay=next(s for s in steps if s.get('name','').startswith('Apply reviewed AMD Marble'))
+          for s in [overlay,*steps[start:end]]:
+              print(s['name'],flush=True)
+              subprocess.run(['bash','-eo','pipefail','-c',s['run']],cwd=s.get('working-directory','.'),check=True)
+          PY
+      - name: Gather reviewed source paths
+        run: |
+          cd "$RUNNER_TEMP/marble"
+          tar czf "$RUNNER_TEMP/reference.tar.gz" src/kernel/sched/walt src/drivers/{devfreq,ufs,block/zram,usb/typec,power/supply} src/mm/{vmscan.c,page_alloc.c} modules/qcom/opensource/{video-driver/driver/vidc,graphics-kernel,display-drivers/msm/dsi}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reference
+          path: ${{ runner.temp }}/reference.tar.gz
