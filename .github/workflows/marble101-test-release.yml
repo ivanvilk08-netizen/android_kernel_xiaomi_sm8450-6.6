@@ -1,0 +1,78 @@
+name: Publish verified Marble 101 test package
+on:
+  push:
+    branches: [work/marble101-genesis]
+    paths: ['.github/workflows/marble101-test-release.yml']
+concurrency:
+  group: marble101-test-release
+  cancel-in-progress: false
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: marble-6.6.166-101-amd-hyperos-ota4
+      ZIP: Marble-6.6.166-101-AMD-HyperOS-OTA4.zip
+      BUILD: '52595528240'
+      DIAG: '52595638035'
+      PACKAGE: '52595979098'
+      BUILD_SHA: '56aa826bb3185c016cbbf98cff18a08a40efcbe3'
+      DIAG_SHA: '7c6048f2a99cd3d36d08a7f6628e8ad8bb616858'
+      VERIFY_SHA: '757f6e6a15acf2ed016d822edf43ec1ca127e426'
+      EXPECTED: '1813e33803314b537a315945aa297048033587ebcddc248bef108beb74cc9547'
+      ART_ID: '18180409769'
+    steps:
+      - name: Require exact CI results and verify original artifact
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6
+          for spec in "$BUILD build $BUILD_SHA" "$DIAG diag $DIAG_SHA" "$PACKAGE package $VERIFY_SHA"; do
+            read -r run kind sha <<< "$spec"
+            gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg sha "$sha" --arg path ".github/workflows/marble101-$kind.yml" '.head_sha==$sha and .head_branch=="work/marble101-genesis" and .path==$path and .conclusion=="success"'
+            gh api "repos/$GH_REPO/actions/runs/$run/jobs" | jq -e '.jobs|length>0 and all(.conclusion=="success")'
+          done
+          gh api "repos/$GH_REPO/actions/runs/$PACKAGE/artifacts" > artifacts.json
+          digest=$(jq -er --arg id "$ART_ID" '[.artifacts[]|select((.id|tostring)==$id and .name=="marble101-review-only" and .expired==false)]|select(length==1)|.[0].digest|select(test("^sha256:[0-9a-f]{64}$"))|split(":")[1]' artifacts.json)
+          curl -fsSL --retry 4 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GH_REPO/actions/artifacts/$ART_ID/zip" -o bundle.zip
+          echo "$digest  bundle.zip" | sha256sum -c -
+          unzip -p bundle.zip "$ZIP" > "$ZIP"
+          echo "$EXPECTED  $ZIP" > SHA256SUMS
+          unzip -p bundle.zip SHA256SUMS | cmp - SHA256SUMS
+          sha256sum -c SHA256SUMS
+          unzip -tq "$ZIP"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: checks
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Compare module dependencies and load order against 100
+        run: |
+          set -euo pipefail
+          gh release download marble-6.6.166-100-amd-hyperos-ota4 -R "$GH_REPO" -p 'Marble-6.6.166-100-AMD-HyperOS-OTA4.zip' -O base100.zip
+          echo 'b47841071a03043ef83271401ae1d8e999d2468ba0d025ee9fed179541316c11  base100.zip' | sha256sum -c -
+          python3 checks/.github/scripts/modules101.py "$ZIP" base100.zip
+      - name: Publish one prerelease after draft readback
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq '.parents[0].sha')" = "$VERIFY_SHA"
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/work/marble101-genesis" --jq .object.sha)" = "$GITHUB_SHA"
+          cat > notes.md <<END
+          **Experimental Marble 101 Genesis for POCO F5 / Redmi Note 12 Turbo (marble) only.** One ZIP with Nova or Rootless and Skyward OTA4. No verified device boot, touch, OTG, thermal or battery results on HyperOS 3 or 4. Keep an external backup of all working partitions and a tested recovery route. Do not mix images or drivers from different packages.
+
+          Linux 6.6.166, AMD178B 264c5ec. Selective ARM64, memory and UCSI source updates. UFS regulator probe handling, vendor_boot metadata preservation and DTBO cleanup with the same effective tree on the reference DTB. Stock thermal and charging limits retained. See GENESIS101.md on the release tag for validation scope.
+
+          [Build](https://github.com/$GH_REPO/actions/runs/$BUILD) · [Diagnostics](https://github.com/$GH_REPO/actions/runs/$DIAG) · [Package checks](https://github.com/$GH_REPO/actions/runs/$PACKAGE)
+
+          SHA-256 \`$EXPECTED\`
+          END
+          gh release create "$TAG" --draft --prerelease --target "$GITHUB_SHA" --title "Marble 101 Genesis • AMD HyperOS • Nova + Rootless • OTA4 • Test" --notes-file notes.md "$ZIP" SHA256SUMS
+          gh release download "$TAG" --dir verify
+          cmp SHA256SUMS verify/SHA256SUMS
+          (cd verify && sha256sum -c SHA256SUMS)
+          gh release edit "$TAG" --draft=false --prerelease
+          gh release view "$TAG" --json url,isDraft,isPrerelease,assets | jq -e --arg zip "$ZIP" 'select(.isDraft==false and .isPrerelease==true and ([.assets[].name]|sort)==([$zip,"SHA256SUMS"]|sort))|.url'
