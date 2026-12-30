@@ -5,7 +5,22 @@ import argparse, datetime as dt, json, os, re, sys, urllib.error, urllib.parse, 
 
 API_ROOT = "https://api.github.com"
 CHANNEL_DEFAULT = "@MarbleKernelUpdates"
-TRACKED_BRANCHES = ("work/marble102", "work/marble-6.18-port-20261224")
+def tracked_branches(repo, token):
+    names = [item.get("name", "") for item in github_get(repo, "branches?per_page=100", token)]
+    numbered = []
+    ports = []
+    for name in names:
+        match = re.fullmatch(r"work/marble(\d+)", name)
+        if match:
+            numbered.append((int(match.group(1)), name))
+        if name.startswith("work/marble-6.18-port-"):
+            ports.append(name)
+    selected = []
+    if numbered:
+        selected.append(max(numbered)[1])
+    if ports:
+        selected.append(sorted(ports)[-1])
+    return selected
 CI_KEYWORDS = ("kernel build", "package validation", "diagnostic matrix", "build", "package", "audit", "test")
 
 class NotifyError(RuntimeError):
@@ -153,14 +168,14 @@ def weekly_message(repo,token):
     since_text = iso(since)
     lines = ["📊 MARBLE KERNEL — НЕДЕЛЬНЫЙ ОТЧЁТ / WEEKLY DEVELOPMENT REPORT","",
              f"Период / Period: {since.date().isoformat()} — {utc_now().date().isoformat()}",""]
-    for branch in TRACKED_BRANCHES:
-        query = urllib.parse.urlencode({"sha":branch,"since":since_text,"per_page":8})
+    for branch in tracked_branches(repo,token):
+        query = urllib.parse.urlencode({"sha":branch,"since":since_text,"per_page":100})
         try:
             commits = github_get(repo,"commits?"+query,token)
         except NotifyError as exc:
             print(f"Weekly branch read skipped ({branch}): {exc}")
             commits = []
-        lines.append(f"• {branch}: {len(commits)} commit(s)")
+        lines.append(f"• {branch}: {len(commits)} recent commit(s), maximum 100 returned")
         for item in commits[:4]:
             message = (item.get("commit",{}).get("message") or "").splitlines()[0]
             lines.append(f"  - {message[:140]}")
@@ -203,6 +218,25 @@ def main():
         raise NotifyError("Missing GitHub token. No message was sent.")
     with open(args.event_path,"r",encoding="utf-8") as handle:
         event = json.load(handle)
+    pending_ci = None
+    if args.event == "workflow_run":
+        pending_ci = ci_message(event, args.repo)
+        if pending_ci is None:
+            return
+    if args.event == "release":
+        tag = (event.get("release") or {}).get("tag_name", "")
+        if not tag.lower().startswith("marble"):
+            print(f"Skipping non-Marble release tag: {tag or '(missing)'}")
+            return
+    token = os.environ.get("TELEGRAM_BOT_TOKEN","").strip()
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID",CHANNEL_DEFAULT).strip()
+    gh_token = os.environ.get("GH_TOKEN","").strip()
+    if not token:
+        raise NotifyError("Missing TELEGRAM_BOT_TOKEN repository secret. No message was sent.")
+    if not chat_id:
+        raise NotifyError("Missing TELEGRAM_CHAT_ID configuration.")
+    if not gh_token:
+        raise NotifyError("Missing GitHub token. No message was sent.")
     chat = verify_channel(token,chat_id)  # Verification never sends a message.
     if args.event == "workflow_dispatch":
         if args.action == "verify_channel":
@@ -218,9 +252,8 @@ def main():
             send_message(token,chat,message)
         return
     if args.event == "workflow_run":
-        message = ci_message(event,args.repo)
-        if message:
-            send_message(token,chat,message)
+        if pending_ci:
+            send_message(token,chat,pending_ci)
         return
     if args.event == "schedule":
         send_message(token,chat,weekly_message(args.repo,gh_token))
