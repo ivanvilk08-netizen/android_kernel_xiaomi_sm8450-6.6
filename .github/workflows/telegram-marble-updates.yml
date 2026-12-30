@@ -8,6 +8,7 @@ on:
       - "Marble *"
       - "Build Marble Kernel 6.6"
       - "Audit Marble *"
+      - "Publish verified Marble *"
     types: [completed]
     branches:
       - "work/marble*"
