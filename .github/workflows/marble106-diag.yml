@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 38962331ba65ebe906b2deb2ef07f77116fc6a78
+          ref: 1ce2236a666c7a3924bc9df8fd5ca739ddb67cb3
           sparse-checkout: |
             .github
             patches
