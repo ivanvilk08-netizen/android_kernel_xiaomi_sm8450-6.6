@@ -1,0 +1,62 @@
+name: MARBLE KERNEL Telegram automation
+
+on:
+  release:
+    types: [published]
+  workflow_run:
+    workflows:
+      - "Marble *"
+      - "Build Marble Kernel 6.6"
+      - "Audit Marble *"
+    types: [completed]
+    branches:
+      - "work/marble*"
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Verification sends no message; weekly_digest publishes the weekly report."
+        required: true
+        type: choice
+        default: verify_channel
+        options:
+          - verify_channel
+          - weekly_digest
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: marble-telegram-${{ github.event_name }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  telegram:
+    name: Verify channel and process event
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout trusted default-branch automation code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Validate publisher syntax
+        run: python3 -m py_compile .github/scripts/telegram_marble.py
+
+      - name: Verify channel and publish selected update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: "@MarbleKernelUpdates"
+          EVENT_NAME: ${{ github.event_name }}
+          MANUAL_ACTION: ${{ inputs.action || '' }}
+        run: |
+          python3 .github/scripts/telegram_marble.py \
+            --event "$EVENT_NAME" \
+            --event-path "$GITHUB_EVENT_PATH" \
+            --repo "$GITHUB_REPOSITORY" \
+            --action "$MANUAL_ACTION"
