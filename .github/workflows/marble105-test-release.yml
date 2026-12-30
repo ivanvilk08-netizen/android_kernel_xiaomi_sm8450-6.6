@@ -1,0 +1,85 @@
+name: Publish verified Marble 105 test package
+on:
+  push:
+    branches: [work/marble105]
+    paths: ['.github/workflows/marble105-test-release.yml']
+concurrency:
+  group: marble105-test-release
+  cancel-in-progress: false
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: marble-6.6.166-105-amd-hyperos-ota4
+      ZIP: Marble-6.6.166-105-AMD-HyperOS-OTA4.zip
+      BUILD: '52763968368'
+      DIAG: '52764036002'
+      PACKAGE: '52764354488'
+      BUILD_SHA: '266b727c7810e8ca146537d34fc6b5a06413e4be'
+      DIAG_SHA: '1f43bc47486d882c40ea61d1d32ec68dcecac362'
+      VERIFY_SHA: 'd22a0286598bf2768f73a637df51fc90817398eb'
+      EXPECTED: 'dfec9fd5ec363dbf836cfc086e83ca01baa520530c59c5dc661602722fdab240'
+      ART_ID: '18250882747'
+    steps:
+      - name: Require exact CI results and verify original artifact
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6
+          for spec in "$BUILD build $BUILD_SHA" "$DIAG diag $DIAG_SHA" "$PACKAGE package $VERIFY_SHA"; do
+            read -r run kind sha <<< "$spec"
+            gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg sha "$sha" --arg path ".github/workflows/marble105-$kind.yml" '.head_sha==$sha and .head_branch=="work/marble105" and .path==$path and .conclusion=="success"'
+            gh api "repos/$GH_REPO/actions/runs/$run/jobs" | jq -e '.jobs|length>0 and all(.conclusion=="success")'
+          done
+          gh api "repos/$GH_REPO/actions/runs/$PACKAGE/artifacts" > artifacts.json
+          digest=$(jq -er --arg id "$ART_ID" '[.artifacts[]|select((.id|tostring)==$id and .name=="marble105-review-only" and .expired==false)]|select(length==1)|.[0].digest|select(test("^sha256:[0-9a-f]{64}$"))|split(":")[1]' artifacts.json)
+          curl -fsSL --retry 4 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GH_REPO/actions/artifacts/$ART_ID/zip" -o bundle.zip
+          echo "$digest  bundle.zip" | sha256sum -c -
+          unzip -p bundle.zip "$ZIP" > "$ZIP"
+          echo "$EXPECTED  $ZIP" > SHA256SUMS
+          unzip -p bundle.zip SHA256SUMS | cmp - SHA256SUMS
+          sha256sum -c SHA256SUMS
+          unzip -tq "$ZIP"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: checks
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Compare module dependencies and load order against 104
+        run: |
+          set -euo pipefail
+          gh release download marble-6.6.166-104-amd-hyperos-ota4 -R "$GH_REPO" -p 'Marble-6.6.166-104-AMD-HyperOS-OTA4.zip' -O base104.zip
+          echo 'de8781330728af13eaabc3dfb45ae4dc9441ad8f27f2806b71b6b92d54270c44  base104.zip' | sha256sum -c -
+          python3 checks/.github/scripts/check102.py
+          python3 checks/.github/scripts/check103.py
+          python3 checks/.github/scripts/check104.py
+          python3 checks/.github/scripts/modules101.py "$ZIP" base104.zip
+      - name: Publish one prerelease after draft readback
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq '.parents[0].sha')" = "$VERIFY_SHA"
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/work/marble105" --jq .object.sha)" = "$GITHUB_SHA"
+          cat > notes.md <<END
+          **Experimental Marble 105 for POCO F5 / Redmi Note 12 Turbo (marble) only.** One ZIP with Nova or Rootless and Skyward OTA4. No verified device boot, touch, OTG, thermal or battery results on HyperOS 3 or 4. Keep an external backup of all working partitions and a tested recovery route. Do not mix images or drivers from different packages.
+
+          Linux 6.6.166, AMD178B 264c5ec. Suspend-aware WALT input timing, KGSL idle interval validation, VIDC clock and bus retirement, UFS priority release and ZRAM writeback search. DTBO and profile DTBs match 104. See [MARBLE105.md](https://github.com/$GH_REPO/blob/$GITHUB_SHA/MARBLE105.md) for all 17 areas and remaining device checks. No measured claims about battery, brightness, video heat or frame times.
+
+          [Build](https://github.com/$GH_REPO/actions/runs/$BUILD) · [Diagnostics](https://github.com/$GH_REPO/actions/runs/$DIAG) · [Package checks](https://github.com/$GH_REPO/actions/runs/$PACKAGE)
+
+          SHA-256 \`$EXPECTED\`
+          END
+          gh release create "$TAG" --draft --prerelease --target "$GITHUB_SHA" --title "Marble 105 • AMD HyperOS • Nova + Rootless • OTA4 • Test" --notes-file notes.md "$ZIP" SHA256SUMS
+          gh release download "$TAG" --dir verify
+          cmp SHA256SUMS verify/SHA256SUMS
+          (cd verify && sha256sum -c SHA256SUMS)
+          gh release edit "$TAG" --draft=false --prerelease
+          gh release view "$TAG" --json url,isDraft,isPrerelease,assets | jq -e --arg zip "$ZIP" 'select(.isDraft==false and .isPrerelease==true and ([.assets[].name]|sort)==([$zip,"SHA256SUMS"]|sort))|.url'
+
+
+
+
