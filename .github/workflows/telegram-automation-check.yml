@@ -1,0 +1,69 @@
+name: Telegram automation validation
+
+on:
+  push:
+    branches:
+      - automation/marble-kernel-telegram
+  pull_request:
+    branches:
+      - seventeen
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compile Python publisher
+        run: python3 -m py_compile .github/scripts/telegram_marble.py
+
+      - name: Parse GitHub Actions workflow YAML
+        run: ruby -e 'require "yaml"; YAML.parse_file(ARGV.fetch(0)); puts "YAML syntax OK"' .github/workflows/telegram-marble-updates.yml
+
+      - name: Exercise message filtering and no-post channel verification
+        run: |
+          python3 - <<'PY'
+          import importlib.util
+          from pathlib import Path
+
+          spec = importlib.util.spec_from_file_location("telegram_marble", ".github/scripts/telegram_marble.py")
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+
+          assert "Release page" in mod.clean_notes("## Notes\n\nSee [Release page](https://example.com).")
+          run = {
+              "workflow_run": {
+                  "name": "Marble 102 AMD HyperOS kernel build",
+                  "head_branch": "work/marble102",
+                  "head_repository": {"full_name": "ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6"},
+                  "conclusion": "success",
+                  "head_sha": "abcdef1234567890",
+                  "html_url": "https://github.com/example/run/1"
+              }
+          }
+          assert "CI STATUS" in mod.ci_message(run, "ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6")
+          assert mod.ci_message({"workflow_run": {"name": "unrelated", "head_branch": "main"}}, "ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6") is None
+
+          calls = []
+          def fake_call(token, method, params):
+              calls.append(method)
+              if method == "getMe":
+                  return {"id": 123, "username": "marble_test_bot"}
+              if method == "getChat":
+                  return {"id": -100123, "username": "MarbleKernelUpdates", "title": "MARBLE KERNEL | Updates"}
+              if method == "getChatMember":
+                  return {"status": "administrator", "can_post_messages": True}
+              raise AssertionError("Unexpected Telegram API method: " + method)
+          mod.telegram_call = fake_call
+          chat = mod.verify_channel("not-a-real-token", "@MarbleKernelUpdates")
+          assert chat["id"] == -100123
+          assert calls == ["getMe", "getChat", "getChatMember"]
+          assert "sendMessage" not in calls
+          print("Publisher unit checks passed; channel verification sent no message.")
+          PY
