@@ -1,3 +1,4 @@
+# Reviewed Linux 6.6.167 MACsec delta and pinned KMI for both variants.
 name: Marble 106 AMD HyperOS package validation (fixed PREEMPT)
 on:
   push:

@@ -45,7 +45,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
             print(v,'changes since 105',diff,flush=True)
             if v=='nova': nova_diff=diff
             else: assert diff==nova_diff
-            assert diff==[],diff
+            # 6.6.167 resets conntrack on all three MACsec receive paths.
+            assert diff==['macsec'],diff
             older = extract('base88.zip',v)
             assert older.keys()==after.keys()
             print(v,'changes since 88',sorted(k for k in older if older[k]!=after[k]))

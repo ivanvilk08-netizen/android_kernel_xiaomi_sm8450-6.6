@@ -41,6 +41,7 @@ if __name__=='__main__':
     old=previous('kmi165.tsv',Path(__file__).with_name('kmi166.tsv'))
     nova=imports('nova')
     changes=check(old,nova,imports('rootless'))
+    assert len(changes)==2341 and digest(nova)=="b2b13a8a81005a88190445682b5b3ff281d1ec5e1d4d0ebc8a24feb94c2cbf3f"
     print('KMI 167',digest(nova),'changed CRCs',len(changes))
     Path('kmi167.tsv').write_text(''.join(x+'\n' for x in changes))
     Path('kmi167.sha256').write_text(digest(nova))
