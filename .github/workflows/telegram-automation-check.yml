@@ -7,6 +7,10 @@ on:
   pull_request:
     branches:
       - seventeen
+    paths:
+      - ".github/scripts/telegram_marble.py"
+      - ".github/workflows/telegram-marble-updates.yml"
+      - ".github/workflows/telegram-automation-check.yml"
 
 permissions:
   contents: read
