@@ -4,6 +4,11 @@ on:
   push:
     branches:
       - automation/marble-kernel-telegram
+      - seventeen
+    paths:
+      - ".github/scripts/telegram_marble.py"
+      - ".github/workflows/telegram-marble-updates.yml"
+      - ".github/workflows/telegram-automation-check.yml"
   pull_request:
     branches:
       - seventeen
