@@ -207,15 +207,6 @@ def main():
     parser.add_argument("--repo",required=True)
     parser.add_argument("--action",default="")
     args = parser.parse_args()
-    token = os.environ.get("TELEGRAM_BOT_TOKEN","").strip()
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID",CHANNEL_DEFAULT).strip()
-    gh_token = os.environ.get("GH_TOKEN","").strip()
-    if not token:
-        raise NotifyError("Missing TELEGRAM_BOT_TOKEN repository secret. No message was sent.")
-    if not chat_id:
-        raise NotifyError("Missing TELEGRAM_CHAT_ID configuration.")
-    if not gh_token:
-        raise NotifyError("Missing GitHub token. No message was sent.")
     with open(args.event_path,"r",encoding="utf-8") as handle:
         event = json.load(handle)
     pending_ci = None
