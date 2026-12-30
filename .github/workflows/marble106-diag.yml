@@ -5,9 +5,12 @@ on:
     paths: ['.github/workflows/marble106-diag.yml']
 permissions:
   contents: read
+concurrency:
+  group: marble106-diagnostics-branch
+  cancel-in-progress: true
 jobs:
   audit:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       VARIANT: rootless
@@ -15,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 1ce2236a666c7a3924bc9df8fd5ca739ddb67cb3
+          ref: 65617d17cd7b59eb4dda6e35236cd5a5e7880312
           sparse-checkout: |
             .github
             patches
