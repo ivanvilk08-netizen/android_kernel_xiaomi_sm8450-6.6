@@ -5,14 +5,9 @@ on:
     types: [published]
   workflow_run:
     workflows:
-      - "Marble 102 AMD Linux 6.6.166 kernel build"
-      - "Marble 102 AMD HyperOS package validation"
-      - "Marble 102 isolated diagnostics"
-      - "Marble 6.18.39 bring-up (rootless baseline)"
-      - "Marble 6.18.39 SukiSU-Nova build"
+      - "Marble *"
       - "Build Marble Kernel 6.6"
-      - "Marble 6.6.165 AMD full rebuild"
-      - "Audit Marble 6.6.165 Kkekeke ZIP"
+      - "Audit Marble *"
     types: [completed]
     branches:
       - "work/marble*"
