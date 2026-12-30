@@ -33,8 +33,25 @@ ORDER = {
     ],
 }
 
+# The pinned generic techpack recipe advertises these alternate hardware
+# variants, but the Marble vendor_dlkm manifest does not install them.
+# They must not be mistaken for missing Marble module artifacts.
+OPTIONAL_VARIANT_OUTPUTS = {
+    "qca_cld3.ko",
+    "wcd937x_dlkm.ko",
+    "wcd937x_slave_dlkm.ko",
+    "wsa881x_dlkm.ko",
+}
+EXPECTED_EXTERNAL = {
+    "btpower.ko", "bt_fm_slim.ko", "qca_cld3_qca6490.ko", "camera.ko",
+    "q6_dlkm.ko", "audio_prm_dlkm.ko", "audio_pkt_dlkm.ko",
+    "wcd938x_dlkm.ko", "wsa883x_dlkm.ko",
+}
+
+
 def fail(message: str) -> None:
     raise SystemExit("FAIL: " + message)
+
 
 def read_manifest(path: Path) -> list[str]:
     if not path.is_file():
@@ -51,6 +68,7 @@ def read_manifest(path: Path) -> list[str]:
         fail(f"{path}: duplicate module names")
     return result
 
+
 def check_order(label: str, values: list[str], sequence: list[str]) -> None:
     missing = [name for name in sequence if name not in values]
     if missing:
@@ -58,6 +76,44 @@ def check_order(label: str, values: list[str], sequence: list[str]) -> None:
     positions = [values.index(name) for name in sequence]
     if positions != sorted(positions):
         fail(f"{label}: dependency order is invalid: {dict(zip(sequence, positions))}")
+
+
+def validate_techpack_outputs(
+    manifests: dict[str, list[str]], outputs: list[str]
+) -> tuple[list[str], list[str]]:
+    """Return installed external outputs and explicitly optional recipe variants."""
+    if len(outputs) != len(set(outputs)):
+        fail("techpack.json contains duplicate module output names")
+
+    installed = set(manifests["vendor_boot"]) | set(manifests["vendor_dlkm"])
+    missing_plan = EXPECTED_EXTERNAL - set(outputs)
+    if missing_plan:
+        fail(f"techpack build plan lacks expected outputs: {sorted(missing_plan)}")
+    missing_manifest = EXPECTED_EXTERNAL - installed
+    if missing_manifest:
+        fail(f"expected external modules are absent from target manifests: {sorted(missing_manifest)}")
+
+    not_installed = set(outputs) - installed
+    unclassified = not_installed - OPTIONAL_VARIANT_OUTPUTS
+    if unclassified:
+        fail(
+            "techpack outputs are neither installed for Marble nor classified as "
+            f"optional variants: {sorted(unclassified)}"
+        )
+
+    required_outputs = sorted(set(outputs) & installed)
+    optional_outputs = sorted(not_installed)
+    if not EXPECTED_EXTERNAL.issubset(required_outputs):
+        fail("expected external hardware modules are not all part of the installed output set")
+    return required_outputs, optional_outputs
+
+
+def check_built_outputs(out: Path, required_outputs: list[str]) -> None:
+    missing = [name for name in required_outputs if not any(out.rglob(name))]
+    if missing:
+        fail(f"compiled installed-module outputs missing: {sorted(missing)}")
+    print(f"PASS build output: all {len(required_outputs)} installed external modules exist")
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -80,25 +136,19 @@ def main() -> None:
 
     techpack = json.loads((root / "workspace/config/techpack.json").read_text())
     outputs = [name for group in techpack for name in group.get("modules", [])]
-    if len(outputs) != len(set(outputs)):
-        fail("techpack.json contains duplicate module output names")
-    expected_external = {
-        "btpower.ko", "bt_fm_slim.ko", "qca_cld3_qca6490.ko", "camera.ko",
-        "q6_dlkm.ko", "audio_prm_dlkm.ko", "audio_pkt_dlkm.ko",
-        "wcd938x_dlkm.ko", "wsa883x_dlkm.ko",
-    }
-    if expected_external - set(outputs):
-        fail(f"techpack build plan lacks expected outputs: {sorted(expected_external - set(outputs))}")
-    print(f"PASS techpack: {len(techpack)} build groups, {len(outputs)} unique module outputs")
+    required_outputs, optional_outputs = validate_techpack_outputs(manifests, outputs)
+    print(
+        f"PASS techpack: {len(techpack)} build groups, {len(outputs)} declared outputs; "
+        f"{len(required_outputs)} installed Marble outputs"
+    )
+    if optional_outputs:
+        print(f"NOTE optional non-Marble variants excluded from output gate: {optional_outputs}")
 
     if args.out:
-        out = args.out.resolve(strict=True)
-        missing = [name for name in outputs if not any(out.rglob(name))]
-        if missing:
-            fail(f"compiled external module outputs missing: {sorted(missing)}")
-        print(f"PASS build output: all {len(outputs)} declared external modules exist")
+        check_built_outputs(args.out.resolve(strict=True), required_outputs)
     else:
         print("NOTE no --out supplied; compiled module files were not checked")
+
 
 if __name__ == "__main__":
     main()
