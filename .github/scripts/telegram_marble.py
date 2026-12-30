@@ -21,7 +21,7 @@ def tracked_branches(repo, token):
     if ports:
         selected.append(sorted(ports)[-1])
     return selected
-CI_KEYWORDS = ("kernel build", "package validation", "diagnostic matrix", "build", "package", "audit", "test")
+CI_KEYWORDS = ("kernel build", "package validation", "diagnostic matrix", "isolated diagnostics", "bring-up", "build", "package", "audit", "test")
 
 class NotifyError(RuntimeError):
     pass
