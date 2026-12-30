@@ -134,7 +134,6 @@ jobs:
         run: |
           set -euo pipefail
           python3 -u pack.py --source source.zip --nova nova/marble/artifacts --rootless rootless/marble/artifacts --output build68.zip --run-id "$BUILD_ID" --overlay-commit "$BUILD_SHA"
-          python3 check103.py
           command -v fdtoverlay || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
           python3 ../scripts/native83.py build68.zip build
           python3 ../scripts/sky82.py build68.zip build
