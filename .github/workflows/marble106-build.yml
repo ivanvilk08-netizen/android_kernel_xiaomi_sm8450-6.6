@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: marble-amd-full-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   kernel:
