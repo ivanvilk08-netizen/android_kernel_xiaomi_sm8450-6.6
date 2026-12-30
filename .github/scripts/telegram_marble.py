@@ -135,7 +135,32 @@ def release_message(repo,event,token):
         "A successful build does not prove real-device stability.","",f"GitHub: {release.get('html_url','')}"
     ])
 
-def ci_message(event,repo):
+def is_marble_release_publisher(run):
+    name = (run.get("name") or "").lower()
+    branch = run.get("head_branch", "")
+    return "publish" in name and "marble" in name and branch.startswith("work/marble")
+
+def find_release_for_run(repo, event, token):
+    run = event.get("workflow_run") or {}
+    head_sha = run.get("head_sha", "")
+    if not head_sha:
+        raise NotifyError("Release publisher run has no head SHA; publication blocked.")
+    releases = github_get(repo, "releases?per_page=50", token)
+    matches = [
+        release for release in releases
+        if (release.get("tag_name") or "").lower().startswith("marble")
+        and release.get("target_commitish") == head_sha
+        and not release.get("draft")
+        and release.get("published_at")
+    ]
+    if len(matches) != 1:
+        raise NotifyError(
+            f"Expected exactly one published Marble release for commit {head_sha[:12]}, "
+            f"found {len(matches)}; no Telegram post was sent."
+        )
+    return matches[0]
+
+def ci_message(event,repo,allow_publish=False):
     run = event.get("workflow_run") or {}
     branch = run.get("head_branch","")
     name = run.get("name","GitHub Actions")
@@ -147,7 +172,7 @@ def ci_message(event,repo):
         print("Skipping CI notification from a fork.")
         return None
     lower_name = name.lower()
-    if "telegram" in lower_name or "publish" in lower_name:
+    if "telegram" in lower_name or ("publish" in lower_name and not allow_publish):
         print(f"Skipping notification workflow: {name}")
         return None
     if not any(word in lower_name for word in CI_KEYWORDS):
@@ -210,10 +235,19 @@ def main():
     with open(args.event_path,"r",encoding="utf-8") as handle:
         event = json.load(handle)
     pending_ci = None
+    pending_release_publish = False
     if args.event == "workflow_run":
-        pending_ci = ci_message(event, args.repo)
-        if pending_ci is None:
-            return
+        run = event.get("workflow_run") or {}
+        pending_release_publish = is_marble_release_publisher(run) and (run.get("conclusion") == "success")
+        if pending_release_publish:
+            branch = run.get("head_branch", "")
+            head_repo = (run.get("head_repository") or {}).get("full_name")
+            if not branch.startswith("work/marble") or (head_repo and head_repo.lower() != args.repo.lower()):
+                return
+        else:
+            pending_ci = ci_message(event, args.repo, allow_publish=is_marble_release_publisher(run))
+            if pending_ci is None:
+                return
     if args.event == "release":
         tag = (event.get("release") or {}).get("tag_name", "")
         if not tag.lower().startswith("marble"):
@@ -243,7 +277,12 @@ def main():
             send_message(token,chat,message)
         return
     if args.event == "workflow_run":
-        if pending_ci:
+        if pending_release_publish:
+            published_release = find_release_for_run(args.repo,event,gh_token)
+            message = release_message(args.repo,{"release":published_release},gh_token)
+            if message:
+                send_message(token,chat,message)
+        elif pending_ci:
             send_message(token,chat,pending_ci)
         return
     if args.event == "schedule":
