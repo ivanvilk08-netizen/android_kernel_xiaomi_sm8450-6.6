@@ -10,7 +10,7 @@ def tracked_branches(repo, token):
     numbered = []
     ports = []
     for name in names:
-        match = re.fullmatch(r"work/marble(\d+)", name)
+        match = re.fullmatch(r"work/marble(\d+)(?:[-/].*)?", name)
         if match:
             numbered.append((int(match.group(1)), name))
         if name.startswith("work/marble-6.18-port-"):
