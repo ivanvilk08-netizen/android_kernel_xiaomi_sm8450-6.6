@@ -7,8 +7,8 @@ permissions:
   contents: read
   actions: read
 env:
-  BUILD_ID: '52802503792'
-  BUILD_SHA: '1ce2236a666c7a3924bc9df8fd5ca739ddb67cb3'
+  BUILD_ID: '52830004990'
+  BUILD_SHA: '65617d17cd7b59eb4dda6e35236cd5a5e7880312'
   PACKAGE_ZIP: Marble-6.6.167-106-AMD-HyperOS-OTA4.zip
 concurrency:
   group: marble106-validation-${{ github.ref }}
