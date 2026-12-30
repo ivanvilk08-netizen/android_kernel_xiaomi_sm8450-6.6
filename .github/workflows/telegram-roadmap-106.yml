@@ -1,0 +1,36 @@
+name: Telegram roadmap 106 to 110 (once)
+on:
+  push:
+    branches: [work/marble106]
+    paths: ['.github/workflows/telegram-roadmap-106.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.event.before == 'a05063b84046ea910ad9dbc1262f88574263aa37' && github.run_attempt == 1 && github.repository == 'ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 058621b24d6cbc8e371f0c9075baa97d7c070e6f
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Verify the configured channel and send one bilingual post
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os, sys
+          sys.path.insert(0, ".github/scripts")
+          from telegram_marble import verify_channel, telegram_call
+          channel = "@MarbleKernelUpdates"
+          message = "<b>MARBLE KERNEL • 106 → 110</b>\nPOCO F5 / Redmi Note 12 Turbo · Linux 6.6\n\n🇷🇺 <b>План до финальной версии</b>\n\nMarble 110 планируем сделать последним крупным релизом ветки 6.6. После него сосредоточимся на исправлениях ошибок, безопасности и совместимости.\n\nВ плане 40 направлений. Вот что хотим проверить и улучшить в каждой версии.\n\n<b>106 · База</b>\nПереход на Linux 6.6.167, пересборка модулей и проверка их совместимости с ядром. Отдельно проверим настройки памяти на устройствах с 8 и 12 ГБ ОЗУ.\n\n<b>107 · Производительность</b>\nПлавность при 120 Гц, отклик на касания и стабильность FPS в играх. Разберём задержки от планировщика CPU и Binder до GPU, графических буферов, памяти и накопителя UFS.\n\n<b>108 · Автономность</b>\nГлубокий сон, фоновые пробуждения и нагрев при просмотре TikTok. Проверим, как быстро снижаются частоты после нагрузки и как работают связь, зарядка, камера и звук.\n\n<b>109 · Загрузка и оборудование</b>\nПроверим и при необходимости обновим DTB, DTBO, boot.img, vendor_boot и vendor_dlkm. Отдельное внимание уделим тачу после сна, обеим панелям, установщику, OTA, откату и OTG в Recovery.\n\n<b>110 · Финальная проверка</b>\nПройдём все 40 направлений, сравним результаты с предыдущими сборками и проведём испытания по 24–72 часа. Цель — один ZIP с выбором Nova или Rootless для HyperOS 3 и 4. Подтверждённые конфигурации и ограничения укажем в описании релиза.\n\n📌 Это план разработки. Даты выхода зависят от результатов тестов.\n\n━━━━━━━━━━━━\n\n🇬🇧 <b>Roadmap to the final release</b>\n\nWe plan to make Marble 110 the last major release in the Linux 6.6 series. After that, we’ll focus on bug fixes, security updates and compatibility.\n\nOur roadmap covers 40 areas across five builds.\n\n<b>106 · Foundation</b>\nMove to Linux 6.6.167, rebuild the modules and verify kernel compatibility. Check memory settings on both 8 GB and 12 GB devices.\n\n<b>107 · Performance</b>\nFocus on 120 Hz scrolling, touch response and consistent frame times in games. Trace delays across CPU scheduling, Binder, GPU buffers, memory and UFS storage.\n\n<b>108 · Battery life</b>\nInvestigate deep sleep, background wakeups and heat during TikTok playback. Check how quickly clocks drop after workloads end and test connectivity, charging, camera and audio.\n\n<b>109 · Boot and hardware</b>\nReview and update DTB, DTBO, boot.img, vendor_boot and vendor_dlkm where needed. Test touch after wake, both display panels, installation, OTA compatibility, rollback and USB OTG in Recovery.\n\n<b>110 · Final validation</b>\nReview all 40 areas, compare against earlier builds and run 24–72 hour stability tests. The goal is one ZIP with a choice of Nova or Rootless for HyperOS 3 and 4. Release notes will list verified configurations and known limitations.\n\n📌 Release dates depend on test results.\n\n#MarbleKernel #POCOF5 #RedmiNote12Turbo #Roadmap"
+          assert len(message.encode("utf-16-le")) // 2 < 4096
+          token = os.environ["TELEGRAM_BOT_TOKEN"]
+          chat = verify_channel(token,channel)
+          assert chat["type"]=="channel"
+          result = telegram_call(token,"sendMessage",{"chat_id":str(chat["id"]),"text":message,"parse_mode":"HTML","disable_web_page_preview":"true"})
+          assert result["chat"]["id"]==chat["id"] and result["message_id"]>0
+          print("Published https://t.me/MarbleKernelUpdates/"+str(result["message_id"]))
+          PY
