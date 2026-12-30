@@ -71,7 +71,11 @@ with zipfile.ZipFile(sys.argv[1]) as z:
             assert baseline.keys()==after.keys()
             changed={k for k in after if after[k]!=baseline[k]}
             print(v,'changes since 103', sorted(changed))
-            assert changed==extra,changed
+            # Fixed full preemption makes the teardown cond_resched a no-op.
+            assert {'CONFIG_PREEMPT=y','CONFIG_PREEMPTION=y','CONFIG_ZRAM=m'} <= set(config)
+            assert 'CONFIG_PREEMPT_DYNAMIC=y' not in config
+            assert baseline['zram']==after['zram']
+            assert changed=={'sched_walt','governor_msm_adreno_tz','ufs_qcom','msm_video'},changed
             if 'CONFIG_TYPEC_UCSI=m' in config:
                 extra.add('typec_ucsi')
                 expected.add('typec_ucsi')

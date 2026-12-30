@@ -1,4 +1,4 @@
-name: Marble 104 AMD HyperOS package validation
+name: Marble 104 AMD HyperOS package validation (fixed PREEMPT)
 on:
   push:
     branches: [work/marble104]
