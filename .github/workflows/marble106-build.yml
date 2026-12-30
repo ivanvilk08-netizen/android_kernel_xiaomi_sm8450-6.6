@@ -93,7 +93,7 @@ jobs:
           assert lock['kernel_release']=='6.6.165-4k-marble-r1'
           lock['kernel_release']='6.6.167-4k-marble-r1'
           lock['stable82']=dict(tag='v6.6.166',commit='92d8838b168bf8ed26c1ac4cc2704287f121cb75',merged_tree='5a9c79c5f07c7fd947d724eb718d48ddc1c40aa8')
-          lock['stable106']=dict(tag='v6.6.167',commit='dc1e444b4f6a788a92def580e7e41aa4046745a7',port_sha256='522a8314be33a0937eee6d0c25ecd2d3885ccb2a6cd5d50e3f1fd48b1eee976a')
+          lock['stable106']=dict(tag='v6.6.167',commit='dc1e444b4f6a788a92def580e7e41aa4046745a7',port_sha256='fc10e0b149c63c597619e0675d047e191a29bfb5c566b89293d6b123c2adb7d9')
           p.write_text(json.dumps(lock,indent=2)+'\n')
           p=Path('ci/marble-sources.sh')
           s=p.read_text()
@@ -103,7 +103,7 @@ jobs:
           bash "$GITHUB_WORKSPACE/.github/scripts/stable82.sh"
           test "$(git -C src write-tree)" = 5a9c79c5f07c7fd947d724eb718d48ddc1c40aa8
           p106="$GITHUB_WORKSPACE/.github/scripts/stable106.patch"
-          echo "522a8314be33a0937eee6d0c25ecd2d3885ccb2a6cd5d50e3f1fd48b1eee976a  $p106" | sha256sum -c -
+          echo "fc10e0b149c63c597619e0675d047e191a29bfb5c566b89293d6b123c2adb7d9  $p106" | sha256sum -c -
           git -C src apply --index --whitespace=error-all "$p106"
           grep -qx 'SUBLEVEL = 167' src/Makefile
           echo "STABLE167 $(git -C src write-tree)"
