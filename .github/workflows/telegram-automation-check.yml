@@ -56,8 +56,45 @@ jobs:
                   "html_url": "https://github.com/example/run/1"
               }
           }
-          assert "CI STATUS" in mod.ci_message(run, "ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6")
-          assert mod.ci_message({"workflow_run": {"name": "unrelated", "head_branch": "main"}}, "ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6") is None
+          repo = "ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6"
+          assert "CI STATUS" in mod.ci_message(run, repo)
+          assert mod.ci_message({"workflow_run": {"name": "unrelated", "head_branch": "main"}}, repo) is None
+
+          publisher = {
+              "name": "Publish verified Marble 102 test package",
+              "head_branch": "work/marble102",
+              "head_repository": {"full_name": repo},
+              "conclusion": "success",
+              "head_sha": "deadbeef1234567890"
+          }
+          assert mod.is_marble_release_publisher(publisher)
+          mod.github_get = lambda _repo, path, _token: [{
+              "tag_name": "marble-6.6.166-102-amd-hyperos-ota4",
+              "target_commitish": "deadbeef1234567890",
+              "draft": False,
+              "published_at": "2026-12-30T00:02:55Z"
+          }]
+          found = mod.find_release_for_run(repo, {"workflow_run": publisher}, "fake-gh-token")
+          assert found["tag_name"].endswith("ota4")
+
+          failed_publisher = {"workflow_run": dict(publisher, conclusion="failure")}
+          assert "CI STATUS" in mod.ci_message(failed_publisher, repo, allow_publish=True)
+          assert mod.ci_message(failed_publisher, repo) is None
+
+          mod.github_get = lambda _repo, _path, _token: {
+              "tag_name": "marble-6.6.166-102-amd-hyperos-ota4",
+              "name": "Marble 102 Test",
+              "prerelease": True,
+              "html_url": "https://github.com/example/release",
+              "body": "Linux 6.6.166 test release.",
+              "assets": [{
+                  "name": "Marble-102.zip",
+                  "browser_download_url": "https://example.com/Marble-102.zip",
+                  "digest": "sha256:" + "a" * 64
+              }]
+          }
+          announcement = mod.release_message(repo, {"release": {"tag_name": "marble-6.6.166-102-amd-hyperos-ota4"}}, "fake-gh-token")
+          assert "SHA-256" in announcement and "Marble-102.zip" in announcement
 
           calls = []
           def fake_call(token, method, params):
