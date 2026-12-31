@@ -1,0 +1,57 @@
+name: Marble 107 Templar migration (test)
+on:
+  push:
+    branches: [work/marble107]
+    paths: ['.github/workflows/install107.yml','.github/install107/**']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: |
+            .github/install107
+            .github/scripts
+          persist-credentials: false
+      - name: Repack exact 107 r2 kernel and both module sets
+        run: |
+          curl -fsSL --retry 3 'https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/download/marble-107-avb-rehearsal-r2/Marble107-AVB-Rehearsal-r2.zip' -o Marble107-AVB-Rehearsal-r2.zip
+          python3 .github/install107/make107.py
+          python3 .github/scripts/test107.py trial107
+      - name: Exercise backup, install, rejection and restore with ARM64 tools on temporary files
+        run: |
+          python3 .github/install107/test_install107.py --native
+          sha256sum Marble107-6.6.167-Templar-Migration-Test.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: marble107-install-test
+          path: |
+            Marble107-6.6.167-Templar-Migration-Test.zip
+            SHA256SUMS
+          compression-level: 0
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: marble107-install-test
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          tag=marble-107-templar-migration-test
+          file=Marble107-6.6.167-Templar-Migration-Test.zip
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" "$file" --prerelease --target "$GITHUB_SHA" --title "Marble 107 • Templar 5.10.275 migration TEST • slot A only" --notes "Экспериментальная прошивка для одного профиля marble. Меняет семь разделов, включая Recovery и vbmeta. Новый ключ AVB, флаг 0x1. Загрузка и откат на устройстве не проверены. Возможна потеря доступа к системе и Recovery. Сначала сохраните внешний бэкап и подготовьте независимый способ восстановления. Громкость вниз на финальном подтверждении оставляет только бэкап. Test installer for one pinned 5.10 port only. New signing key. Stale product tree unverified. Device boot and restore untested. Keep external backups and an independent restore method. $(cat SHA256SUMS)"
+          fi
+          gh release download "$tag" -p "$file" -D verify
+          (cd verify && sha256sum -c ../SHA256SUMS)
