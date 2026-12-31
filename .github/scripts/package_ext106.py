@@ -36,6 +36,8 @@ def run(base, dest, trial):
         subprocess.run([sys.executable,HERE/'apply_ext106.py',root/'stage'],check=True)
         subprocess.run([sys.executable,HERE/'preflight_ext106.py',root],check=True)
         shell=(root/'install.sh').read_text()
+        from boot106 import patch
+        shell=patch(shell)
         checks=''
         for n in scripts+[EXTRA]:
             data=(root/n).read_bytes()

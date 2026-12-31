@@ -22,5 +22,11 @@ jobs:
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 'https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/download/marble-6.6.167-106-amd-hyperos-ota4/Marble-6.6.167-106-AMD-HyperOS-OTA4.zip' -o base.zip
           echo '55d70c62ef5798f2447da03dd39be75f81bed1d56c3846635112854726865481  base.zip' | sha256sum -c -
-          unzip -p base.zip stage/stage.py | sed -n '224,273p;435,535p;634,785p'
-          unzip -p base.zip install.sh | grep -nE 'boot_field|vbmeta|staged_mode|slot='
+          python3 "$GITHUB_WORKSPACE/.github/scripts/package_ext106.py" base.zip integration.zip preview
+      - name: Test disposable filesystems
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends erofs-utils e2fsprogs
+          sudo modprobe loop || sudo losetup -f
+          sudo python3 .github/scripts/test_ext106.py "$RUNNER_TEMP/preview/stage"
+          unzip -p "$RUNNER_TEMP/integration.zip" stage/stage.py | grep -C 2 'no supported signed vendor migration'
