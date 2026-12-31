@@ -120,6 +120,50 @@ def reserve_footer(output, identity, capacity):
             raise ValueError('EXT4 footer reservation failed readback')
         invoke('e2fsck','-fn',path)
 
+def check_readback(original,expected,observed):
+    # Only these newly created libraries may round-trip a single SELinux
+    # context terminator. All other attributes and the full digest are exact.
+    labels={b'u:object_r:vendor_file:s0',b'u:object_r:same_process_hal_file:s0'}
+    equivalent=[]
+    bad=[]
+    for path in sorted(expected.keys()|observed.keys()):
+        a,b=expected.get(path),observed.get(path)
+        if a==b:
+            continue
+        if a is None or b is None:
+            bad.append(path+(' unexpected' if a is None else ' missing'))
+            continue
+        diffs=[]
+        for key in sorted(a.keys()|b.keys()):
+            if key not in a or key not in b:
+                diffs.append(key+' missing/extra')
+            elif a[key]!=b[key]:
+                if key!='xattrs':
+                    diffs.append(key+'='+str(a[key])[:64]+'->'+str(b[key])[:64])
+                    continue
+                x,y=a[key],b[key]
+                for attr in sorted(x.keys()|y.keys()):
+                    before,after=x.get(attr),y.get(attr)
+                    if before==after:
+                        continue
+                    if (path not in original and path.startswith('lib64/') and path.endswith('.so')
+                        and attr=='security.selinux' and before in {v.hex() for v in labels}
+                        and after==before+'00'):
+                        equivalent.append(path)
+                    else:
+                        desc='xattr:'+attr
+                        if attr=='security.selinux':
+                            desc+='='+str(before)[:100]+'->'+str(after)[:100]
+                        diffs.append(desc)
+        if diffs:
+            bad.append(path+' '+','.join(diffs))
+    if equivalent:
+        print('107 r2: matching SELinux labels with trailing NUL:',len(equivalent),flush=True)
+    if bad:
+        for line in bad[:12]:
+            print('107 r2: '+line,flush=True)
+        raise ValueError(f'EXT4 readback mismatch: {len(bad)} entries')
+
 def stage_copy(source,base,output,capacity,package,actions,local,loop,mounted,work):
     fs,size=geometry(source)
     if fs!='ext4' or capacity<=0 or capacity%4096 or (size>capacity and size-capacity!=17*4096):
@@ -151,7 +195,5 @@ def stage_copy(source,base,output,capacity,package,actions,local,loop,mounted,wo
         raise ValueError('EXT4 geometry changed')
     with mounted(output,work) as root:
         observed=recipes.inventory(root)
-        if observed!=expected:
-            bad=sorted(k for k in observed.keys()|expected.keys() if observed.get(k)!=expected.get(k))
-            raise ValueError('EXT4 readback mismatch '+str(bad[:5]))
+        check_readback(original,expected,observed)
     print('EXT4 vendor verified from staged copy',size,flush=True)

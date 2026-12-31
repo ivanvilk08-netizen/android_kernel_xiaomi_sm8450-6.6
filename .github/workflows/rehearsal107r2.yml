@@ -1,0 +1,58 @@
+name: 107 r2 EXT4 readback rehearsal
+on:
+  push:
+    branches: [work/marble107]
+    paths: ['.github/workflows/rehearsal107r2.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Rebuild from tested 107 and validate both variants
+        run: |
+          curl -fsSL --retry 3 'https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/download/marble-107-avb-rehearsal/Marble107-AVB-Rehearsal.zip' -o Marble107-AVB-Rehearsal.zip
+          python3 .github/scripts/rebuild107r2.py
+          python3 .github/scripts/test107.py test107
+          sha256sum Marble107-AVB-Rehearsal-r2.zip > SHA256SUMS
+      - name: Check staged vendor including full-sized EXT4 and EROFS
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends erofs-utils e2fsprogs
+          sudo modprobe loop || sudo losetup -f
+          sudo python3 .github/scripts/test_ext107.py test107/stage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rehearsal-r2
+          path: |
+            Marble107-AVB-Rehearsal-r2.zip
+            SHA256SUMS
+          compression-level: 0
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rehearsal-r2
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          tag=marble-107-avb-rehearsal-r2
+          file=Marble107-AVB-Rehearsal-r2.zip
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" "$file" --prerelease --target "$GITHUB_SHA" --title "Marble 107 r2 • Recovery diagnostics only" --notes "Проверка без прошивки. Для новых библиотек допускается один завершающий нулевой байт в совпадающей метке SELinux. В случае ошибки лог содержит различающиеся поля. Recovery rehearsal only, no partition writer. Boot and rollback untested. $(cat SHA256SUMS)"
+          fi
+          gh release download "$tag" -p "$file" -D verify
+          (cd verify && sha256sum -c ../SHA256SUMS)
