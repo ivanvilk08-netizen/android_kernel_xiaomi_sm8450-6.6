@@ -10,8 +10,6 @@ permissions:
   contents: read
 jobs:
   fixtures:
-    outputs:
-      digest: ${{ steps.checkzip.outputs.digest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -27,7 +25,9 @@ jobs:
           echo '55d70c62ef5798f2447da03dd39be75f81bed1d56c3846635112854726865481  base.zip' | sha256sum -c -
           python3 "$GITHUB_WORKSPACE/.github/scripts/rehearse107.py" base.zip integration.zip preview
           python3 "$GITHUB_WORKSPACE/.github/scripts/test107.py" preview
-          sudo apt-get update -qq
+      - name: Test full size EXT4 and EROFS with rehearsal-only shell checks
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update -qq
           sudo apt-get install -y --no-install-recommends erofs-utils e2fsprogs
           sudo modprobe loop || sudo losetup -f
-          sudo python3 "$GITHUB_WORKSPACE/.github/scripts/test_ext106.py" "$RUNNER_TEMP/preview/stage"
+          sudo python3 "$GITHUB_WORKSPACE/.github/scripts/test_ext107.py" "$RUNNER_TEMP/preview/stage"

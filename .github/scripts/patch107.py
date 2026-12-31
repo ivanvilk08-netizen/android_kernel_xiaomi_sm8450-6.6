@@ -50,6 +50,11 @@ def adjust(root,shell):
     shell=shell.replace('Marble 106: preparing installer tools','107 TEST / Проверка без прошивки / No flashing / 仅检查')
     shell=shell.replace('选择 6.6.167 内核','Выбери вариант для проверки / 选择 6.6.167 内核')
     shell+='\nui "107 OK / Проверка завершена. Разделы не записаны / No images written / 未写入分区"\nexit 0\n'
+    # Rehearsal has no backup writer and only needs staging space.
+    a=shell.index('    {\n        backup_dir=')
+    shell=shell[:a]+shell[shell.index('    free_storage=',a):]
+    shell=shell.replace('staging/backup space','staging space')
+    shell=shell[:shell.index('save_backup() {')]+shell[shell.index('test "$(id -u)" = 0'):]
     assert 'dd if=' not in shell and 'started=yes' not in shell and 'mode=restore' not in shell
     subprocess.run(['sh','-n'],input=shell,text=True,check=True)
     return shell
