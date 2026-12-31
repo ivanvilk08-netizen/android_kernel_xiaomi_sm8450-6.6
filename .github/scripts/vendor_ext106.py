@@ -112,6 +112,8 @@ def reserve_footer(output, identity, capacity):
             except (OSError,subprocess.CalledProcessError) as err:
                 raise ValueError(f'Cannot reserve EXT4 footer on temporary copy: {args[0]} failed') from err
         invoke('e2fsck','-fn',path)
+        # Record the successful check on the staging inode for resize2fs.
+        invoke('e2fsck','-fp',path)
         invoke('resize2fs',path,str(capacity//4096))
         os.fsync(fd)
         if os.fstat(fd).st_size!=capacity or geometry(Path(path))!=('ext4',capacity):
