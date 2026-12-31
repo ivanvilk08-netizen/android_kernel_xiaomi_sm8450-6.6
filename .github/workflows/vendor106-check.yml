@@ -29,3 +29,41 @@ jobs:
           sudo apt-get install -y --no-install-recommends erofs-utils e2fsprogs
           sudo modprobe loop || sudo losetup -f
           sudo python3 .github/scripts/test_ext106.py "$RUNNER_TEMP/preview/stage"
+      - name: Match the previously tested package
+        working-directory: ${{ runner.temp }}
+        run: echo '64c29979a3bd297bfa93d4181285c4dd27add9071f3f0863208fe3192c9bea9a  integration.zip' | sha256sum -c -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Marble106-EXT4-r1
+          path: ${{ runner.temp }}/integration.zip
+          compression-level: 0
+          if-no-files-found: error
+  publish:
+    needs: fixtures
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      TAG: marble-106-ext4-r1
+      ZIP: Marble-6.6.167-106-AMD-HyperOS-OTA4-EXT4-r1.zip
+      EXPECTED: 64c29979a3bd297bfa93d4181285c4dd27add9071f3f0863208fe3192c9bea9a
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Marble106-EXT4-r1
+      - name: Publish separate test release and verify download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mv integration.zip "$ZIP"
+          echo "$EXPECTED  $ZIP" | sha256sum -c -
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" "$ZIP" --target "$GITHUB_SHA" --prerelease \
+              --title 'Marble 106 / 6.6.167 AMD HyperOS OTA4 / EXT4 r1 (test)' \
+              --notes "Test installer for marble. Reserves footer space on a checked private EXT4 vendor copy. Kernel and driver payloads unchanged from 106. CI filesystem tests passed. Recovery installation, boot and rollback on hardware remain unverified. Keep a working backup. SHA-256: $EXPECTED"
+          fi
+          gh release download "$TAG" -p "$ZIP" -D verify
+          echo "$EXPECTED  verify/$ZIP" | sha256sum -c -
+          gh release view "$TAG" --json url,isDraft,assets
