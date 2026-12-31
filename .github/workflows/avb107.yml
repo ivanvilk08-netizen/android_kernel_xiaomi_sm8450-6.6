@@ -1,0 +1,33 @@
+name: 107 installer source and AVB audit
+on:
+  push:
+    branches: [work/marble107]
+    paths:
+      - '.github/scripts/*ext106.py'
+      - '.github/scripts/boot106.py'
+      - '.github/workflows/avb107.yml'
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    outputs:
+      digest: ${{ steps.checkzip.outputs.digest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+          filter: blob:none
+      - name: Assemble internal 106 ZIP and check every payload
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 'https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/download/marble-6.6.167-106-amd-hyperos-ota4/Marble-6.6.167-106-AMD-HyperOS-OTA4.zip' -o base.zip
+          echo '55d70c62ef5798f2447da03dd39be75f81bed1d56c3846635112854726865481  base.zip' | sha256sum -c -
+          python3 "$GITHUB_WORKSPACE/.github/scripts/package_ext106.py" base.zip integration.zip preview
+          cat preview/stage/stage.py
+          echo SHELL_BEGIN
+          cat preview/install.sh
+          echo SHELL_END
+          ls preview/stage
