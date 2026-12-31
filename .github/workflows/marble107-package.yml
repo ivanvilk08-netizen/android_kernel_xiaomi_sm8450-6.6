@@ -1,0 +1,339 @@
+# Reviewed Linux 6.6.167 MACsec delta and pinned KMI for both variants.
+name: Marble 107 AMD HyperOS package validation (fixed PREEMPT)
+on:
+  push:
+    branches: [work/marble107]
+    paths: ['.github/workflows/marble107-package.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  BUILD_ID: '52946274987'
+  BUILD_SHA: '81979876b6e637428ad5791bbc963c94ab35570b'
+  PACKAGE_ZIP: Marble-6.6.167-107-AMD-HyperOS-OTA4.zip
+concurrency:
+  group: marble107-validation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  # Stop a previous validation waiter when the reference check is corrected.
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Validate merged hardware and module selection on the locked 92 reference
+        working-directory: .github/scripts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 check103.py
+          python3 check104.py
+          pwsh -NoProfile -File ./Marble106.ps1 -SelfTest
+          command -v fdtoverlay || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
+          gh release download marble-6.6.166-100-amd-hyperos-ota4 -R "$GITHUB_REPOSITORY" -p 'Marble-6.6.166-100-AMD-HyperOS-OTA4.zip' -O base100.zip
+          echo 'b47841071a03043ef83271401ae1d8e999d2468ba0d025ee9fed179541316c11  base100.zip' | sha256sum -c -
+          gh release download marble-6.6.166-92-amd-hyperos-ota4 -R "$GITHUB_REPOSITORY" -p 'Marble-6.6.166-92-AMD-HyperOS-OTA4.zip' -O base92.zip
+          echo '881ccf5671fdca2c55c3e2520dc8dfe85a36ded8f9628e4f30e4c3218bf6660e  base92.zip' | sha256sum -c -
+          python3 test_layout101.py base100.zip --reference
+          python3 - <<'PY'
+          import dt101,zipfile
+          with zipfile.ZipFile('base100.zip') as ref:
+              old=ref.read(dt101.one.member)
+              dt101.compare(ref.read(dt101.one.prefixes[0]+'dtb'),old,dt101.normalize(old))
+              from recovery102 import validate_usb
+              validate_usb(dt101.merge(ref.read(dt101.one.prefixes[0]+"dtb"),dt101.normalize(old)[64:],2))
+          PY
+          python3 hardware100.py
+          python3 trace100_test.py
+          python3 observe100_test.py
+          python3 - <<'PYREF'
+          import zipfile
+          from tree79 import merge
+          from hardware100 import audit
+          from pathlib import Path
+          with zipfile.ZipFile('base92.zip') as z:
+              audit(merge(z.read('profiles/hypert-os406-marble/dtb'), z.read('hardware/marble.dtbo')[64:], 2))
+          script = Path('code83.py').read_text()
+          exec(script[:script.index("for v in ('rootless','nova'):")])
+          for v in ['nova','rootless']:
+              print(v,sorted(k for k in extract('base92.zip',v) if any(t in k for t in ('adreno','ufs','zram'))))
+          PYREF
+  kernel-result:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - name: Require both kernel variants from this exact revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_ID"
+          while true; do
+            gh api "$endpoint" > status.json
+            jq -e --arg sha "$BUILD_SHA" '.head_sha==$sha and .path==".github/workflows/marble107-build.yml"' status.json
+            if jq -e '.status=="completed"' status.json; then
+              jq -e '.conclusion=="success"' status.json
+              break
+            fi
+            gh api "$endpoint/jobs" | jq -e '[.jobs[]|select(.conclusion=="failure")]|length==0'
+            sleep 90
+          done
+  package:
+    needs: [reference, kernel-result]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: .github/marble68
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: |
+            .github/marble68
+            .github/marble69
+            .github/scripts
+            .github/entry68
+            .github/recovery68r2
+          persist-credentials: false
+      - name: Verify build identity, result and artifact digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_ID"
+          gh api "$endpoint" | jq -e --arg sha "$BUILD_SHA" '.head_sha==$sha and .path==".github/workflows/marble107-build.yml" and .conclusion=="success"'
+          gh api "$endpoint/artifacts" > artifacts.json
+          echo '{}' > digests.json
+          for v in nova rootless; do
+            jq -e --arg n "marble66-167-$v-$BUILD_SHA" '[.artifacts[]|select(.name==$n and .expired==false)]|select(length==1)|.[0]' artifacts.json > row
+            id=$(jq -er .id row)
+            digest=$(jq -er '.digest|select(test("^sha256:[0-9a-f]{64}$"))|split(":")[1]' row)
+            curl -fsSL --retry 4 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" -o "$v.zip"
+            echo "$digest  $v.zip" | sha256sum -c -
+            jq --arg key "$v" --arg d "$digest" '.[$key]=$d' digests.json > tmp && mv tmp digests.json
+          done
+      - name: Validate KMI, certificate, signed modules and source
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          curl -fsSL --retry 4 "https://github.com/$GITHUB_REPOSITORY/releases/download/marble-6.6.165-universal-ports-skyward-r5.4.5.3-kernel-deferred-unmap/Marble-6.6.165-Marble-Universal-Ports-Skyward.zip" -o source.zip
+          echo '3ef47d3270cd1545799ebf16fb2590fd43f704c5da9cc616276418a250cf8f8c  source.zip' | sha256sum -c -
+          curl -fsSL --retry 4 https://raw.githubusercontent.com/AMD178B/Marble-6.6-Porting/264c5ec491f56d0fea94a37e86b21b9ed78c453a/config/kernels/marble66-kmi.tsv -o kmi165.tsv
+          python3 ../scripts/contract106.py
+          python3 ../scripts/prepare_amd106.py inputs
+          python3 inputs.py
+          for variant in rootless nova; do
+            # AMD 83 may omit this EvoX-only option. Fail on any assignment.
+            cfg="$variant/marble/artifacts/.config"
+            grep -Fxq 'CONFIG_ARM64=y' "$cfg"
+            awk '/^CONFIG_NOMOUNT=/ { print "Unexpected setting:", $0; exit 1 }' "$cfg"
+            echo "$variant: validated ARM64 config, NOMOUNT inactive"
+          done
+          if ! command -v lz4; then sudo apt-get update -qq && sudo apt-get install -y liblz4-tool; fi
+      - name: Check both payloads, dependencies, DTBO and Skyward
+        run: |
+          set -euo pipefail
+          python3 -u pack.py --source source.zip --nova nova/marble/artifacts --rootless rootless/marble/artifacts --output build68.zip --run-id "$BUILD_ID" --overlay-commit "$BUILD_SHA"
+          command -v fdtoverlay || (sudo apt-get update -qq && sudo apt-get install -y device-tree-compiler)
+          python3 ../scripts/native83.py build68.zip build
+          python3 ../scripts/recovery167.py build68.zip build
+          unzip -tq build68.zip
+          unzip -q build68.zip 'stage/*' 'runtime/*' 'install.sh' 'recovery/*' -d trial
+          unzip -q source.zip 'kernels/*' -d srczip
+          cp trial/recovery/skyward-v4 recovery.img
+          truncate -s $((100663296-64)) recovery.img
+          cat trial/recovery/skyward-avb-footer >> recovery.img
+          python3 trial/stage/avbtool.py verify_image --image recovery.img
+          python3 -u verify.py
+      - name: Rebuild static launcher and stage with preserved AVB and 64 KiB EROFS
+        run: |
+          set -euo pipefail
+          mv build68.zip ../entry68/input.zip
+          cd ../entry68
+          python3 ../scripts/prepare_amd106.py launcher
+          cp ../scripts/fit75.py .
+          python3 fit75.py launcher
+          python3 rebuild.py --prepare
+          ld -r -b binary busybox -o busybox.o
+          objcopy --rename-section .data=.rodata,alloc,load,readonly,data,contents busybox.o
+          gcc -Wall -Wextra -Werror -O2 -static -s -Wl,-z,noexecstack -o updater updater.c busybox.o
+          if readelf -l updater | grep -q INTERP; then exit 1; fi
+          python3 rebuild.py
+          mv Marble68r1.zip ../recovery68r2/
+          cd ../recovery68r2
+          python3 ../scripts/prepare_amd106.py stage
+          python3 build.py
+          cp ../marble69/os3.py .
+          python3 ../scripts/prepare_amd106.py vendor
+          cp ../scripts/fit75.py .
+          bash ../scripts/reader75.sh ../scripts/read75.c
+          sed -i 's/Marble 75:/Marble 106:/g' fit75.py
+          sed -i 's/Marble 75:/Marble 106:/g' ../scripts/inventory75.py
+          python3 fit75.py stage
+          python3 os3.py
+          python3 fit75.py tests
+          sed -i 's|hardware/universal-ports-dtbo|hardware/marble.dtbo|g' test_os3.py
+          mv Marble68-OS3-3xx-test.zip "$PACKAGE_ZIP"
+          sed -i "s/Marble68-OS3-3xx-test.zip/$PACKAGE_ZIP/g" test_os3.py
+          sed -i "s/Marble68r2.zip/$PACKAGE_ZIP/g" rollback.py
+          sed "s/Marble68r1.zip/$PACKAGE_ZIP/g" ../entry68/smoke.py > smoke.py
+          unzip -p "$PACKAGE_ZIP" META-INF/com/google/android/update-binary > updater
+          unzip -p "$PACKAGE_ZIP" tools/busybox > busybox
+          chmod +x updater
+          sudo python3 smoke.py
+          python3 ../scripts/check75.py "$PACKAGE_ZIP"
+          python3 rollback.py
+          python3 -u test_os3.py
+      - name: Read back every EROFS fixture and final ZIP
+        run: |
+          set -euo pipefail
+          cd ../recovery68r2
+          cp ../marble68/{erofs_test.py,mkfs.sh} .
+          ln -s "$PACKAGE_ZIP" build68.zip
+          unzip -q "$PACKAGE_ZIP" 'runtime/*' -d trial
+          chmod +x mkfs.sh trial/runtime/lib/ld-linux-aarch64.so.1 trial/runtime/bin/mkfs.erofs.real
+          python3 -u erofs_test.py
+          python3 -u vendor_test.py
+          cp ../scripts/codec78.py .
+          python3 -u codec78.py
+          unzip -tq "$PACKAGE_ZIP"
+          python3 ../scripts/native83.py "$PACKAGE_ZIP" verify
+          python3 ../scripts/recovery167.py "$PACKAGE_ZIP" verify
+          curl -fsSL --retry 4 "https://github.com/$GITHUB_REPOSITORY/releases/download/marble-6.6.166-82-skyward/Marble-6.6.166-82-Skyward.zip" -o base82.zip
+          echo "056e84317d3abc645b4512b70dabbc8646dd4ab4ea068f93e74089423d121e18  base82.zip" | sha256sum -c -
+          python3 ../scripts/code83.py base82.zip "$PACKAGE_ZIP"
+          python3 - "$PACKAGE_ZIP" <<'PY'
+          import ast,sys,hashlib,zipfile,struct,json,tempfile
+          from pathlib import Path
+          with zipfile.ZipFile('base82.zip') as old, zipfile.ZipFile(sys.argv[1]) as z, tempfile.TemporaryDirectory() as d:
+              body=ast.parse(z.read('stage/stage.py'))
+              body.body=[n for n in body.body if isinstance(n,ast.FunctionDef) and n.name in ('validate_profile_source','marble_table')]
+              exec(compile(body,'stage.py','exec'))
+              f=Path(d)/'installed'
+              for prefix,page in [('profiles/hypert-os406-marble/',2048),('profiles/os2-215-marble/',4096)]:
+                  raw=old.read('hardware/marble.dtbo')
+                  f.write_bytes(raw[:24]+struct.pack('>I',page)+raw[28:])
+                  dtb=hashlib.sha256(old.read(prefix+'dtb')).hexdigest()
+                  assert validate_profile_source({'dtbo':f},z,prefix,dtb)==prefix
+                  assert marble_table(z,prefix)==f.read_bytes()
+                  f.write_bytes(f.read_bytes()[:-1]+bytes([f.read_bytes()[-1]^1]))
+                  assert validate_profile_source({'dtbo':f},z,prefix,dtb)==''
+              print('Verified upgrade from 82 on 2K and 4K tables')
+          PY
+          python3 ../scripts/dtcheck79.py "$PACKAGE_ZIP"
+          test "$(unzip -p "$PACKAGE_ZIP" hardware/marble.dtbo | sha256sum | cut -d' ' -f1)" = 5d9a37928b0e5c82824052ebdf86861be840f694380534e6274df4325352e665
+          python3 - "$PACKAGE_ZIP" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              for n in ('install.sh','stage/stage.py','profile.json','META-INF/com/google/android/update-binary'):
+                  x=z.read(n)
+                  assert b'6.6.167' in x and b'6.6.165' not in x,n
+              assert b'config["recovery82"][variant]' in z.read('stage/stage.py')
+          PY
+      - name: Fetch pinned 83 trees and Skyward OTA4
+        working-directory: .github/recovery68r2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download marble-6.6.166-86-evox-hyperos-ota4 -R "$GITHUB_REPOSITORY" -p 'Marble-6.6.166-86-EvoX-HyperOS-OTA4.zip' -O base86.zip
+          echo '96ae3c5baf3b38e6552400a69ca3594f91143e2b7a877ad7a6adca48fbb29496  base86.zip' | sha256sum -c -
+          gh release download marble-6.6.166-100-amd-hyperos-ota4 -R "$GITHUB_REPOSITORY" -p 'Marble-6.6.166-100-AMD-HyperOS-OTA4.zip' -O base100.zip
+          echo 'b47841071a03043ef83271401ae1d8e999d2468ba0d025ee9fed179541316c11  base100.zip' | sha256sum -c -
+          gh release download marble-6.6.166-92-amd-hyperos-ota4 -R "$GITHUB_REPOSITORY" -p 'Marble-6.6.166-92-AMD-HyperOS-OTA4.zip' -O base92.zip
+          echo '881ccf5671fdca2c55c3e2520dc8dfe85a36ded8f9628e4f30e4c3218bf6660e  base92.zip' | sha256sum -c -
+          gh release download marble-6.6.166-91-amd-hyperos-ota4 -R "$GITHUB_REPOSITORY" -p 'Marble-6.6.166-91-AMD-HyperOS-OTA4.zip' -O base91.zip
+          echo 'a5af6bcac9c42cb918dfa664926e21b43b43d6e481b0c7a4cf93adf79283298f  base91.zip' | sha256sum -c -
+          gh release download marble-6.6.166-90-amd-hyperos-ota4 -R "$GITHUB_REPOSITORY" -p 'Marble-6.6.166-90-AMD-HyperOS-OTA4.zip' -O base90.zip
+          echo 'c27c7f2b7ae8f2fc5e10be5b95544adbf32c0534ed6e3b01355b6352c4a64571  base90.zip' | sha256sum -c -
+          gh release download marble-6.6.166-89-amd-hyperos-ota4 -R "$GITHUB_REPOSITORY" -p 'Marble-6.6.166-89-AMD-HyperOS-OTA4.zip' -O base89.zip
+          echo 'af6b1940570c446adc8d091f34037f77b47a3e389e0d142cc801582613d01646  base89.zip' | sha256sum -c -
+          gh release download marble-6.6.166-88-amd-hyperos-ota4 -R "$GITHUB_REPOSITORY" -p 'Marble-6.6.166-88-AMD-HyperOS-OTA4.zip' -O base88.zip
+          echo 'be0613221d6f25e3ec38551436c27c038c0d25d074793d6e8a161af2b0228d48  base88.zip' | sha256sum -c -
+          gh release download marble-6.6.166-83-skyward -R "$GITHUB_REPOSITORY" -p 'Marble-6.6.166-83-Skyward.zip' -O base83.zip
+          echo '5273c181433bf5e7c7a5d735f75206ea6b8916807ab8c48d7d3229ad7c2a4500  base83.zip' | sha256sum -c -
+          gh release download marble-v0.6.1-ota4 -R AMD178B/skyward -p skyward-v0.6.1-marble.img
+          gh api repos/AMD178B/skyward/contents/crates/skyward-bootimg/src/ramdisk.rs?ref=543f4144e6c1c372a0842a655526798d8ff36054 --jq .content | base64 -d > ramdisk.rs
+      - name: Compare OTA3 and OTA4 legacy decoders
+        working-directory: .github/recovery68r2
+        run: |
+          cargo new --edition 2021 --name test84 decoder
+          echo 'lz4_flex = "=0.11.6"' >> decoder/Cargo.toml
+          echo 'anyhow = "1"' >> decoder/Cargo.toml
+          {
+            echo 'use anyhow::{Context,Result,ensure}; use std::io::Read;'
+            grep -E '^const (LZ4_LEGACY_|MAX_DECOMPRESSED_RAMDISK)' ramdisk.rs
+            sed -n '/^pub fn unlz4_legacy(/,/^}/p' ramdisk.rs
+            cat <<'RS'
+          fn main() {
+              let args: Vec<_> = std::env::args().collect();
+              let raw = std::fs::read("packed").unwrap();
+              let plain = std::fs::read("plain").unwrap();
+              assert!(unlz4_legacy(&raw).unwrap() == plain);
+              let mut out = vec![];
+              let old = lz4_flex::frame::FrameDecoder::new(raw.as_slice()).read_to_end(&mut out);
+              eprintln!("{} OTA4 ok, OTA3 {:?}, identical={}", args[1], old, out == plain);
+              if args[2] == "both" { assert!(old.is_ok() && out == plain); }
+          }
+          RS
+          } > decoder/src/main.rs
+          cargo build --manifest-path decoder/Cargo.toml --release
+      - name: Install OTA4 with kernel matched drivers and check 88/92 module deltas and DTBO migration
+        working-directory: .github/recovery68r2
+        run: |
+          set -euo pipefail
+          mv "$PACKAGE_ZIP" base.zip
+          digest=$(sha256sum base.zip | cut -d' ' -f1)
+          python3 ../scripts/sky106.py "$PACKAGE_ZIP" "$digest"
+          python3 ../scripts/check75.py "$PACKAGE_ZIP"
+          python3 ../scripts/dt101.py "$PACKAGE_ZIP"
+          test "$(unzip -p base90.zip hardware/marble.dtbo | sha256sum | cut -d' ' -f1)" = 93dc5403e14c670c1b89b31904f97acb69dc89b527ddbeb216e8b97c97482e3a
+          python3 ../scripts/hardware100.py
+          gh release download marble-6.6.166-101-amd-hyperos-ota4 -R "$GITHUB_REPOSITORY" -p "Marble-6.6.166-101-AMD-HyperOS-OTA4.zip" -O base101.zip
+          echo "1813e33803314b537a315945aa297048033587ebcddc248bef108beb74cc9547  base101.zip" | sha256sum -c -
+          python3 ../scripts/modules101.py "$PACKAGE_ZIP" base101.zip
+          gh release download marble-6.6.166-102-amd-hyperos-ota4 -R "$GITHUB_REPOSITORY" -p "Marble-6.6.166-102-AMD-HyperOS-OTA4.zip" -O base102.zip
+          echo "9bf6af41b2fa8486ffa5b4e52d2d7951e065198adc1040e6fcf67291412a90dc  base102.zip" | sha256sum -c -
+          python3 ../scripts/modules101.py "$PACKAGE_ZIP" base102.zip
+          gh release download marble-6.6.166-103-amd-hyperos-ota4 -R "$GITHUB_REPOSITORY" -p "Marble-6.6.166-103-AMD-HyperOS-OTA4.zip" -O base103.zip
+          echo "25aab7ff0168e00bc473ab1b33d6c1ea528f5b0fc9cb6b77d90c659d4c8e0278  base103.zip" | sha256sum -c -
+          python3 ../scripts/modules101.py "$PACKAGE_ZIP" base103.zip
+          gh release download marble-6.6.166-104-amd-hyperos-ota4 -R "$GITHUB_REPOSITORY" -p "Marble-6.6.166-104-AMD-HyperOS-OTA4.zip" -O base104.zip
+          echo "de8781330728af13eaabc3dfb45ae4dc9441ad8f27f2806b71b6b92d54270c44  base104.zip" | sha256sum -c -
+          python3 ../scripts/modules101.py "$PACKAGE_ZIP" base104.zip
+          gh release download marble-6.6.166-105-amd-hyperos-ota4 -R "$GITHUB_REPOSITORY" -p "Marble-6.6.166-105-AMD-HyperOS-OTA4.zip" -O base105.zip
+          echo "dfec9fd5ec363dbf836cfc086e83ca01baa520530c59c5dc661602722fdab240  base105.zip" | sha256sum -c -
+          python3 ../scripts/modules101.py "$PACKAGE_ZIP" base105.zip
+          python3 ../scripts/test_package106.py "$PACKAGE_ZIP"
+          python3 ../scripts/dtcheck79.py "$PACKAGE_ZIP"
+          unzip -oq "$PACKAGE_ZIP" 'stage/*' -d trial
+          cmp trial/stage/stage.py <(unzip -p "$PACKAGE_ZIP" stage/stage.py)
+          python3 ../scripts/test_layout104.py "$PACKAGE_ZIP"
+          python3 ../scripts/test_vendor92.py "$PACKAGE_ZIP"
+          PYTHONPYCACHEPREFIX="$(mktemp -d)" python3 -u test_os3.py
+          python3 rollback.py
+          unzip -tq "$PACKAGE_ZIP"
+          # Only the just-validated, locally produced input is allowed here.
+          python3 - "$PACKAGE_ZIP" <<'PY'
+          import sys, pathlib
+          sys.path.insert(0,str(pathlib.Path('../scripts').resolve()))
+          import rehearse107 as r
+          base=pathlib.Path(sys.argv[1])
+          r.BASES={r.checksum(base)}
+          r.run(base,pathlib.Path('Marble107-AVB-Rehearsal.zip'),pathlib.Path('check107'))
+          PY
+          python3 ../scripts/test107.py check107
+          unzip -tq Marble107-AVB-Rehearsal.zip
+          sha256sum Marble107-AVB-Rehearsal.zip | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: marble107-rehearsal
+          path: |
+            .github/recovery68r2/Marble107-AVB-Rehearsal.zip
+            .github/recovery68r2/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
