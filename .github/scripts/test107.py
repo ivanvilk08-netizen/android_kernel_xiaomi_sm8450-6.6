@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as d:
         algorithm_name='SHA256_RSA2048',key_path=str(key),public_key_metadata_path=None,
         descriptors=[descriptor,chain],chain_partitions=None,rollback_index=12,flags=1,
         rollback_index_location=0,props=None,props_from_file=None,kernel_cmdlines=None,
-        setup_rootfs_from_kernel=None,include_descriptors_from_image=None,signing_helper=None,
+        setup_rootfs_from_kernel=None,ht_desc_to_setup=None,include_descriptors_from_image=None,signing_helper=None,
         signing_helper_with_files=None,release_string='avbtool 1.3.0',append_to_release_string=None,
         required_libavb_version_minor=0)
     root=p/'vbmeta.img'
