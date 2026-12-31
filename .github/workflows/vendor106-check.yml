@@ -17,17 +17,15 @@ jobs:
           sparse-checkout: .github/scripts
           persist-credentials: false
           filter: blob:none
-      - name: Verify published installer and apply extension to test directory
+      - name: Assemble internal 106 ZIP and check every payload
         run: |
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 'https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/download/marble-6.6.167-106-amd-hyperos-ota4/Marble-6.6.167-106-AMD-HyperOS-OTA4.zip' -o base.zip
           echo '55d70c62ef5798f2447da03dd39be75f81bed1d56c3846635112854726865481  base.zip' | sha256sum -c -
-          unzip -q base.zip 'stage/*' install.sh
-          python3 "$GITHUB_WORKSPACE/.github/scripts/apply_ext106.py" stage
-          python3 "$GITHUB_WORKSPACE/.github/scripts/preflight_ext106.py" .
+          python3 "$GITHUB_WORKSPACE/.github/scripts/package_ext106.py" base.zip integration.zip preview
       - name: Test disposable filesystems
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends erofs-utils e2fsprogs
           sudo modprobe loop || sudo losetup -f
-          sudo python3 .github/scripts/test_ext106.py "$RUNNER_TEMP/stage"
+          sudo python3 .github/scripts/test_ext106.py "$RUNNER_TEMP/preview/stage"
