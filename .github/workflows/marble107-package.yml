@@ -327,6 +327,7 @@ jobs:
           r.run(base,pathlib.Path('Marble107-AVB-Rehearsal.zip'),pathlib.Path('check107'))
           PY
           python3 ../scripts/test107.py check107
+          sudo python3 ../scripts/test_ext107.py check107/stage --local
           unzip -tq Marble107-AVB-Rehearsal.zip
           sha256sum Marble107-AVB-Rehearsal.zip | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
@@ -337,3 +338,32 @@ jobs:
             .github/recovery68r2/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
+  publish-rehearsal:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: marble107-rehearsal
+      - name: Require independent EXT4 and AVB checks, then verify release download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/52947381737" | jq -e '.head_sha=="e4b7773b67267547ff9469d3601b18601c76e8a8" and .path==".github/workflows/avb107.yml" and .conclusion=="success"'
+          file=Marble107-AVB-Rehearsal.zip
+          tag=marble-107-avb-rehearsal
+          test -f "$file"
+          sha256sum -c SHA256SUMS
+          digest=$(sha256sum "$file" | cut -d' ' -f1)
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" "$file" --target "$GITHUB_SHA" --prerelease \
+              --title 'Marble 107 • Recovery AVB rehearsal only • no flashing' \
+              --notes "Только проверка в Recovery. Ядро не устанавливается. Временные файлы создаются в /data. Nova или Rootless выбирается для одной проверки. Сохраните лог до перезагрузки. Rehearsal only. No partition writer. Pinned 5.10 port only for flag 1. System metadata pinned, stale product tree unverified. Does not prove bootloader acceptance, boot or rollback. SHA-256 $digest"
+          fi
+          gh release download "$tag" -p "$file" -D verify
+          echo "$digest  verify/$file" | sha256sum -c -
