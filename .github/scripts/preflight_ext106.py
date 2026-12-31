@@ -45,7 +45,8 @@ def apply(root):
     i=code.index('        errors.append(f"Rebuilding vendor requires')
     j=code.index('    profiled_disabled =',i)
     code=once(code,code[i:j],'''        errors.append(f"AVB flags={hdr.flags:#x}: no supported signed vendor migration. "
-                      "Partition images unchanged. No backup created.")
+                      "This installer requires existing vbmeta flags 0x2 or 0x3. "
+                      "0x1 disables hashtrees only. No partitions changed. No backup created.")
 ''')
     compile(code,str(py),'exec')
     subprocess.run(['sh','-n'],input=script,text=True,check=True)

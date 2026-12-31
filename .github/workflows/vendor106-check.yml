@@ -9,6 +9,8 @@ permissions:
   contents: read
 jobs:
   fixtures:
+    outputs:
+      digest: ${{ steps.checkzip.outputs.digest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -29,4 +31,45 @@ jobs:
           sudo apt-get install -y --no-install-recommends erofs-utils e2fsprogs
           sudo modprobe loop || sudo losetup -f
           sudo python3 .github/scripts/test_ext106.py "$RUNNER_TEMP/preview/stage"
-          unzip -p "$RUNNER_TEMP/integration.zip" stage/stage.py | grep -C 2 'no supported signed vendor migration'
+      - name: Record tested installer digest and verify AVB diagnostic
+        id: checkzip
+        working-directory: ${{ runner.temp }}
+        run: |
+          unzip -p integration.zip stage/stage.py | grep '0x1 disables hashtrees only'
+          echo "digest=$(sha256sum integration.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Marble106-EXT4-r2
+          path: ${{ runner.temp }}/integration.zip
+          compression-level: 0
+          if-no-files-found: error
+  publish:
+    needs: fixtures
+    if: github.event.head_commit.message == '106: publish tested bootconfig r2 with explicit AVB compatibility diagnostic'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      TAG: marble-106-ext4-r2
+      ZIP: Marble-6.6.167-106-AMD-HyperOS-OTA4-EXT4-r2.zip
+      EXPECTED: ${{ needs.fixtures.outputs.digest }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Marble106-EXT4-r2
+      - name: Publish separate test release and verify download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mv integration.zip "$ZIP"
+          echo "$EXPECTED  $ZIP" | sha256sum -c -
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" "$ZIP" --target "$GITHUB_SHA" --prerelease \
+              --title 'Marble 106 / 6.6.167 AMD HyperOS OTA4 / EXT4 r2 (test)' \
+              --notes "Test installer for marble. Handles Recovery locked/green when bootconfig confirms unlocked/orange on the active slot and flash lock checks pass. Requires existing vbmeta flags 0x2 or 0x3. Incompatible with 0x1. Does not change AVB policy. Kernel and driver payloads unchanged from 106. CI filesystem tests passed. Recovery installation, boot and rollback on hardware remain unverified. Keep a working backup. SHA-256: $EXPECTED"
+          fi
+          gh release download "$TAG" -p "$ZIP" -D verify
+          echo "$EXPECTED  verify/$ZIP" | sha256sum -c -
+          gh release view "$TAG" --json url,isDraft,assets
