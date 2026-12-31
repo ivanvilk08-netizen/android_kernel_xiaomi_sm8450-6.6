@@ -45,7 +45,8 @@ jobs:
           if-no-files-found: error
   publish:
     needs: fixtures
-    if: github.event.head_commit.message == '106: publish tested bootconfig r2 with explicit AVB compatibility diagnostic'
+    if: >-
+      github.event.head_commit.message == '106: publish tested bootconfig r2 with explicit AVB compatibility diagnostic'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
