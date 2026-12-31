@@ -40,6 +40,21 @@ def edit(base, work, image=None):
 
 with tempfile.TemporaryDirectory() as tmp:
     work=Path(tmp).resolve()
+    script=(Path(st.__file__).resolve().parent.parent/'install.sh').read_text()
+    assert script.index('--inspect') < script.index('Select kernel') < script.index('Back up and continue') < script.index('--expect')
+    blocked=subprocess.run([sys.executable,st.__file__,'unused','inspect','unused','unused','unused'],capture_output=True)
+    assert blocked.returncode==2 and b'inspection cannot stage images' in blocked.stderr
+    from types import SimpleNamespace
+    import hashlib
+    probe=work/'fixture'
+    probe.write_bytes(b'original')
+    descriptor=SimpleNamespace(partition_name='vendor_boot',image_size=8,hash_algorithm='sha256',
+                               salt=b'fixture',digest=hashlib.sha256(b'fixtureoriginal').digest())
+    st.guard_old_image(probe,descriptor)
+    probe.write_bytes(b'modified')
+    reject(lambda:st.guard_old_image(probe,descriptor))
+    probe.write_bytes(b'short')
+    reject(lambda:st.guard_old_image(probe,descriptor))
     src=work/'src'
     src.mkdir()
     for name in ['old','rule','keep']:
