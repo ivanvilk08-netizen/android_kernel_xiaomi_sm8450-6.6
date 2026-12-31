@@ -1,0 +1,58 @@
+name: Marble 107 combined installer (test)
+on:
+  push:
+    branches: [work/marble107]
+    paths: ['.github/workflows/combined107.yml','.github/combined107/**']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: |
+            .github/combined107
+            .github/scripts
+          persist-credentials: false
+      - name: Repack exact 107 kernel and both module sets
+        run: |
+          curl -fsSL --retry 3 'https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/download/marble-107-templar-migration-test/Marble107-6.6.167-Templar-Migration-Test.zip' -o Marble107-6.6.167-Templar-Migration-Test.zip
+          python3 .github/combined107/combine.py
+          python3 .github/combined107/package.py
+          python3 .github/scripts/test107.py trialcombo
+      - name: Exercise backup, install, rejection and restore with ARM64 tools on temporary files
+        run: |
+          python3 .github/combined107/test_combined.py --native
+          sha256sum Marble107-6.6.167-Combined-Test.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: marble107-combined-test
+          path: |
+            Marble107-6.6.167-Combined-Test.zip
+            SHA256SUMS
+          compression-level: 0
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: marble107-combined-test
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          tag=marble-107-combined-test
+          file=Marble107-6.6.167-Combined-Test.zip
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" "$file" --prerelease --target "$GITHUB_SHA" --title "Marble 107 Combined • 6.6.167 • Nova + Rootless • TEST" --notes "Экспериментальная установка для marble. 0x2/0x3 сохраняют vbmeta. 0x1 только для проверяемого профиля Templar и его миграции на 107 в слоте A, с новым ключом. Включает замену Recovery. Дерево product на профиле 0x1 не проверено. Перед установкой сохраните копию разделов вне устройства. Combined package not tested on hardware. Boot and restore remain unverified. Keep an independent recovery route. $(cat SHA256SUMS)"
+          fi
+          gh release download "$tag" -p "$file" -D verify
+          (cd verify && sha256sum -c ../SHA256SUMS)
