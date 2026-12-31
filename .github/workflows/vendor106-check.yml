@@ -4,6 +4,7 @@ on:
     branches: [work/marble106]
     paths:
       - '.github/scripts/*ext106.py'
+      - '.github/scripts/boot106.py'
       - '.github/workflows/vendor106-check.yml'
 permissions:
   contents: read
@@ -25,6 +26,8 @@ jobs:
           curl -fsSL --retry 3 'https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/download/marble-6.6.167-106-amd-hyperos-ota4/Marble-6.6.167-106-AMD-HyperOS-OTA4.zip' -o base.zip
           echo '55d70c62ef5798f2447da03dd39be75f81bed1d56c3846635112854726865481  base.zip' | sha256sum -c -
           python3 "$GITHUB_WORKSPACE/.github/scripts/package_ext106.py" base.zip integration.zip preview
+          unzip -p integration.zip install.sh | grep -nE 'sum\(\)|physical=|vendor_digest|sha256sum'
+          unzip -p integration.zip stage/stage.py | sed -n '480,545p;710,805p'
       - name: Test disposable filesystems
         run: |
           sudo apt-get update -qq
@@ -39,38 +42,7 @@ jobs:
           echo "digest=$(sha256sum integration.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: Marble106-EXT4-r2
+          name: Marble106-r3-internal
           path: ${{ runner.temp }}/integration.zip
           compression-level: 0
           if-no-files-found: error
-  publish:
-    needs: fixtures
-    if: >-
-      github.event.head_commit.message == '106: publish tested bootconfig r2 with explicit AVB compatibility diagnostic'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    env:
-      GH_REPO: ${{ github.repository }}
-      TAG: marble-106-ext4-r2
-      ZIP: Marble-6.6.167-106-AMD-HyperOS-OTA4-EXT4-r2.zip
-      EXPECTED: ${{ needs.fixtures.outputs.digest }}
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: Marble106-EXT4-r2
-      - name: Publish separate test release and verify download
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          mv integration.zip "$ZIP"
-          echo "$EXPECTED  $ZIP" | sha256sum -c -
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" "$ZIP" --target "$GITHUB_SHA" --prerelease \
-              --title 'Marble 106 / 6.6.167 AMD HyperOS OTA4 / EXT4 r2 (test)' \
-              --notes "Test installer for marble. Handles Recovery locked/green when bootconfig confirms unlocked/orange on the active slot and flash lock checks pass. Requires existing vbmeta flags 0x2 or 0x3. Incompatible with 0x1. Does not change AVB policy. Kernel and driver payloads unchanged from 106. CI filesystem tests passed. Recovery installation, boot and rollback on hardware remain unverified. Keep a working backup. SHA-256: $EXPECTED"
-          fi
-          gh release download "$TAG" -p "$ZIP" -D verify
-          echo "$EXPECTED  verify/$ZIP" | sha256sum -c -
-          gh release view "$TAG" --json url,isDraft,assets
