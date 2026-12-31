@@ -96,9 +96,31 @@ def apply_files(package,root,actions,local,original):
             os.utime(dest.parent,ns=(mtime,mtime))
     return expected
 
+def reserve_footer(output, identity, capacity):
+    """Shrink only the unmounted staging inode. No fallback to a block device."""
+    with os.fdopen(os.open(output, os.O_RDWR | os.O_NOFOLLOW), 'r+b') as f:
+        fd=f.fileno()
+        info=os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or
+                (info.st_dev,info.st_ino)!=(identity.st_dev,identity.st_ino) or
+                info.st_size!=identity.st_size or info.st_size-capacity!=17*4096):
+            raise ValueError('Refusing to resize an unexpected vendor copy')
+        path=f'/proc/self/fd/{fd}'
+        def invoke(*args):
+            try:
+                subprocess.run(args,pass_fds=(fd,),stdin=subprocess.DEVNULL,check=True)
+            except (OSError,subprocess.CalledProcessError) as err:
+                raise ValueError(f'Cannot reserve EXT4 footer on temporary copy: {args[0]} failed') from err
+        invoke('e2fsck','-fn',path)
+        invoke('resize2fs',path,str(capacity//4096))
+        os.fsync(fd)
+        if os.fstat(fd).st_size!=capacity or geometry(Path(path))!=('ext4',capacity):
+            raise ValueError('EXT4 footer reservation failed readback')
+        invoke('e2fsck','-fn',path)
+
 def stage_copy(source,base,output,capacity,package,actions,local,loop,mounted,work):
     fs,size=geometry(source)
-    if fs!='ext4' or size>capacity:
+    if fs!='ext4' or capacity<=0 or capacity%4096 or (size>capacity and size-capacity!=17*4096):
         raise ValueError(f'EXT4 vendor requires {size} bytes, capacity {capacity}. Resize disabled.')
     original=recipes.inventory(base)
     with source.open('rb') as src, output.open('xb') as dst:
@@ -120,6 +142,9 @@ def stage_copy(source,base,output,capacity,package,actions,local,loop,mounted,wo
             if recipes.inventory(root)!=original:
                 raise ValueError('Vendor copy mismatch before editing')
             expected=apply_files(package,root,actions,local,original)
+    if size>capacity:
+        reserve_footer(output,identity,capacity)
+        size=capacity
     if geometry(output)!=(fs,size) or output.stat().st_size!=size:
         raise ValueError('EXT4 geometry changed')
     with mounted(output,work) as root:
