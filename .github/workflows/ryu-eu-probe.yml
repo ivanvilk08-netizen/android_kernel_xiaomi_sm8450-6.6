@@ -1,4 +1,4 @@
-name: Marble 111.1 RYUOS EU261230 no-flash RC2 rehearsal
+name: Marble 111.1 RYUOS EU261230 2 GiB streaming rehearsal
 on:
   push:
     branches: [work/marble1111-ryu-eu]
@@ -38,9 +38,16 @@ jobs:
           echo 'a874715784ede8cdd731efd080a2bad17e0eeb319e525f7e80066119437697dd  wrapper.zip' | sha256sum -c -
           unzip -q wrapper.zip Marble111.1-RYU-EU261230-Combined-RC2.zip
           python3 .github/ryu-probe/make_check.py Marble111.1-RYU-EU261230-Combined-RC2.zip
+          python3 .github/ryu-probe/pack_stream.py
       - name: Run both scratch builds on ARM64 and check original disk hashes
         run: |
-          zip=Marble111.1-RYU-EU261230-CHECK-ONLY.zip
+          zip=Marble111.1-RYU-EU261230-Stream-CHECK-ONLY.zip
+          mkdir trial
+          truncate -s 2048M bounded.ext4
+          mkfs.ext4 -q -F -m 0 bounded.ext4
+          sudo mount -o loop bounded.ext4 trial
+          trap 'sudo umount trial' EXIT
+          sudo chown "$USER" trial
           unzip -q "$zip" tools/busybox
           chmod +x tools/busybox
           tools/busybox unzip -q "$zip" 'runtime/*' 'stage/*' install.sh checks.sha256 -d trial
@@ -48,5 +55,5 @@ jobs:
           tools/busybox sh -n trial/install.sh
           chmod +x trial/runtime/bin/* trial/runtime/lib/ld-linux-aarch64.so.1
           sed -i '1c#!/bin/sh' trial/runtime/bin/{marble-python,openssl,mkfs.erofs,lz4}
-          cp .github/ryu-probe/audit_check.py trial/stage/
-          sudo env MARBLE_RUNTIME="$PWD/trial/runtime" PATH="$PWD/trial/runtime/bin:$PATH" marble-python trial/stage/audit_check.py
+          cp .github/ryu-probe/audit_stream.py trial/stage/
+          python3 .github/ryu-probe/measure.py sudo env MARBLE_RUNTIME="$PWD/trial/runtime" PATH="$PWD/trial/runtime/bin:$PATH" marble-python trial/stage/audit_stream.py
