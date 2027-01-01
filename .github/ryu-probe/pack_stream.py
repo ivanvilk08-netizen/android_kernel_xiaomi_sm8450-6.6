@@ -11,6 +11,8 @@ stub='META-INF/com/google/android/update-binary'
 with zipfile.ZipFile(src) as z, zipfile.ZipFile(out,'w') as result:
     updates={'stage/'+n+'.py':(root/(n+'2.py')).read_bytes() for n in ('rebuild','probe')}
     updates['stage/stream.py']=(root/'stream.py').read_bytes()
+    updates['runtime/bin/marble-erofs']=Path('marble-erofs').read_bytes()
+    updates['runtime/bin/marble-vendor']=b'#!/system/bin/sh\nexec "$MARBLE_RUNTIME/lib/ld-linux-aarch64.so.1" --library-path "$MARBLE_RUNTIME/lib" "$MARBLE_RUNTIME/bin/marble-erofs" --workers=2 "$@"\n'
     checks=z.read('checks.sha256').decode()
     for n,b in updates.items():
         compile(b,n,'exec')
@@ -22,6 +24,7 @@ with zipfile.ZipFile(src) as z, zipfile.ZipFile(out,'w') as result:
     updates['checks.sha256']=checks.encode()
     shell=z.read('install.sh').decode().replace('4718592','2097152').replace('4.5 GiB','2 GiB').replace('EU261230 / CHECK ONLY','EU261230 STREAM / CHECK ONLY')
     assert '2097152' in shell and '4.5 GiB' not in shell
+    shell=shell.replace('marble-python mkfs.erofs lz4 openssl','marble-python mkfs.erofs marble-vendor lz4 openssl')
     updates['install.sh']=shell.replace(sha(z.read('checks.sha256')),sha(checks.encode())).encode()
     subprocess.run(['sh','-n'],input=updates['install.sh'],check=True)
     old=sha(z.read('install.sh')).encode()+b'  install.sh'
@@ -30,9 +33,10 @@ with zipfile.ZipFile(src) as z, zipfile.ZipFile(out,'w') as result:
     for i in z.infolist():
         n=i.filename
         result.writestr(copy.copy(i),updates[n] if n in updates else z.read(i))
-    i=copy.copy(z.getinfo('stage/probe.py'))
-    i.filename='stage/stream.py'
-    result.writestr(i,updates[i.filename])
+    for name in ('stage/stream.py','runtime/bin/marble-erofs','runtime/bin/marble-vendor','notices/erofs-source.tar.gz','notices/compile.sh'):
+        i=copy.copy(z.getinfo('stage/probe.py'))
+        i.filename=name
+        result.writestr(i,updates[name] if name in updates else (root/'compile.sh').read_bytes() if name.endswith('.sh') else Path('erofs-source.tar.gz').read_bytes())
 with zipfile.ZipFile(out) as z:
     assert not z.testzip() and 'stage/apply.py' not in z.namelist()
     assert len(z.namelist())==len(set(z.namelist()))

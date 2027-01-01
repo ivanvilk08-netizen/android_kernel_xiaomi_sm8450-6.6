@@ -2,7 +2,7 @@
 import contextlib,hashlib,io,json,zipfile,shutil
 import stage as st
 from stage import recipes as r
-import lp,stream,extent as e
+import os,lp,stream,extent as e
 sha=lp.filehash
 assert __debug__
 def kernel(archive,v,src,variant,ctx):
@@ -63,7 +63,14 @@ def kernel(archive,v,src,variant,ctx):
                         codecs=['deflate,level=9','lzma,level=6']
                     for codec in codecs:
                         target.unlink(missing_ok=True)
-                        result=r.fs_stage(pack,base,actions,work,'mkfs.erofs',part,target,codec75=codec,**opts)
+                        tool='mkfs.erofs'
+                        if part=='vendor':
+                            tool=str(__import__('pathlib').Path(os.environ['MARBLE_RUNTIME'])/'bin/marble-vendor')
+                            os.environ['MARBLE_EROFS_RO']=str(base.resolve())
+                        try:
+                            result=r.fs_stage(pack,base,actions,work,tool,part,target,codec75=codec,**opts)
+                        finally:
+                            os.environ.pop('MARBLE_EROFS_RO',None)
                         print(v,part,codec,cap,result,flush=True)
                         if target.stat().st_size<=cap:break
                     data[part]=dict(codec=codec,capacity=cap,**result)

@@ -30,6 +30,8 @@ jobs:
         with:
           path: input
           key: marble-ryu-eu261230-02
+      - name: Compile pinned EROFS tool for vendor
+        run: bash .github/ryu-probe/compile.sh
       - name: Pin RC2 and assemble no-flash package
         env:
           GH_TOKEN: ${{ github.token }}
@@ -54,6 +56,12 @@ jobs:
           (cd trial && sha256sum -c checks.sha256 >/dev/null)
           tools/busybox sh -n trial/install.sh
           chmod +x trial/runtime/bin/* trial/runtime/lib/ld-linux-aarch64.so.1
-          sed -i '1c#!/bin/sh' trial/runtime/bin/{marble-python,openssl,mkfs.erofs,lz4}
+          sed -i '1c#!/bin/sh' trial/runtime/bin/{marble-python,openssl,mkfs.erofs,marble-vendor,lz4}
           cp .github/ryu-probe/audit_stream.py trial/stage/
           python3 .github/ryu-probe/measure.py sudo env MARBLE_RUNTIME="$PWD/trial/runtime" PATH="$PWD/trial/runtime/bin:$PATH" marble-python trial/stage/audit_stream.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Marble-EU-Stream-NoFlash
+          path: Marble111.1-RYU-EU261230-Stream-CHECK-ONLY.zip
+          compression-level: 0
+          if-no-files-found: error
