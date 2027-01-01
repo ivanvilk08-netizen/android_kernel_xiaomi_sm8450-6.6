@@ -1,0 +1,44 @@
+name: Check Marble 111.1 EU261230 Recovery RC
+on:
+  push:
+    branches: [work/marble1111-ryu-eu]
+    paths: ['.github/workflows/ryu-eu-check-rc.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - name: Fetch exact tested combined ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18419275834/zip" > wrapper.zip
+          echo '7a17f6e41e4ba762a9b3adf61b0efe9d03cbcb8332393ae56166659980e5599d  wrapper.zip' | sha256sum -c -
+          unzip -q wrapper.zip Marble111.1-RYU-EU261230-Combined-RC.zip
+          echo '8c76064219eb4a877e1b83cd255d9334477d9a2ecc7d01f614e621dbbb992ee9  Marble111.1-RYU-EU261230-Combined-RC.zip' | sha256sum -c -
+      - name: Exercise packaged ARM64 tools without block devices
+        run: |
+          export ZIPFILE="$PWD/Marble111.1-RYU-EU261230-Combined-RC.zip"
+          unzip -q "$ZIPFILE" 'META-INF/*' 'tools/*' install.sh
+          chmod +x tools/*
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          launcher=Path('META-INF/com/google/android/update-binary').read_bytes()
+          for f in [Path('install.sh'),*Path('tools').iterdir()]:
+              assert (hashlib.sha256(f.read_bytes()).hexdigest()+'  '+f.name).encode() in launcher
+          src=Path('install.sh').read_text()
+          Path('extract.sh').write_text('set -eo pipefail\nfail(){ echo "$1"; exit 1; }\n'+src[src.index('sum() {'):src.index('zipsum() {')]+src[src.index('unzip -p "$ZIPFILE" checks.sha256'):src.index('guard() {')]+'''
+          cd "$runtime_stage/stage"
+          marble-python -c 'import apply,lp,extent,zipfile,os,json; z=zipfile.ZipFile(os.environ["ZIPFILE"]); m=json.loads(z.read("stage/manifest.json")); print([(v,extent.layout({n:m[v][n][0] for n in lp.NAMES})[1]) for v in ("nova","rootless")]); assert z.testzip() is None'
+          ''')
+          PY
+          export WORK="$PWD/test" runtime_stage="$PWD/test/d" MARBLE_SHELL=/bin/sh
+          mkdir -p "$runtime_stage" "$WORK/bin"
+          tools/busybox --install -s "$WORK/bin"
+          export PATH="$WORK/bin:$PATH"
+          tools/busybox sh -n install.sh
+          tools/busybox sh extract.sh
