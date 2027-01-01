@@ -1,0 +1,98 @@
+name: Marble 110 RC1 combined hardware and release validation
+on:
+  push:
+    branches: [work/marble110]
+    paths: ['.github/workflows/marble110.yml', '.github/combined110/**']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: marble110-rc1
+  cancel-in-progress: false
+env:
+  FILE: Marble110-6.6.167-Combined-RC1.zip
+  TAG: marble-110-rc1
+  GH_REPO: ${{ github.repository }}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: .github/combined110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            .github/combined110
+      - name: Verify 108 Combined source and exact artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/53113456746" | jq -e '.head_sha=="fdfb491de765449d224de385a5cd9a33681eae00" and .conclusion=="success" and .path==".github/workflows/marble108-package.yml"'
+          gh api "repos/$GH_REPO/actions/artifacts/18390614834/zip" > source.zip
+          echo '5310f59aaf2bfbc9b63940c394967bcb138e0aac2ebf255e8e16264aeb20f3d8  source.zip' | sha256sum -c -
+          unzip source.zip Marble108-6.6.167-Combined-Test.zip
+          if ! command -v lz4 || ! command -v fdtoverlay; then
+            sudo apt-get update -qq
+            sudo apt-get install -y lz4 device-tree-compiler
+          fi
+      - name: Build and check installer and rollback on ARM64
+        run: |
+          set -euo pipefail
+          python3 package.py
+          python3 test_combined.py --native
+          python3 ../scripts/test107.py trial
+          sudo python3 ../scripts/test_ext107.py trial/stage --local
+      - name: Audit boot, both panels, USB OTG, DTBO, recovery and drivers
+        run: |
+          set -euo pipefail
+          python3 audit.py
+          unzip -tq "$FILE"
+          sha256sum "$FILE" | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: marble110-rc1
+          path: |
+            .github/combined110/Marble110-6.6.167-Combined-RC1.zip
+            .github/combined110/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: marble110-rc1
+      - name: Publish and verify downloaded asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          cat > notes <<'NOTES'
+          POCO F5 / Redmi Note 12 Turbo (marble). Кандидат в релиз 110 с доработками 109. Один ZIP для Recovery, выбор Nova или Rootless кнопками громкости. Бинарные ядра Linux 6.6.167, модули, DTBO и Skyward OTA4 сохранены из 108. Если уже стоит 108, версия ядра останется прежней.
+
+          • Проверка boot, vendor_boot и DTBO после подписи, контроль активного слота и путей разделов перед записью. Совпадающие по SHA-256 boot, vendor_boot, DTBO и recovery пропускаются.
+          • Поддерживаются проверяемые установщиком переходы 5.10 → 6.6 и обновления 6.6. Режим AVB 0x1 ограничен известным портом на слоте A и меняет ключ vbmeta. Полное дерево product и принятие нового ключа загрузчиком не подтверждены. При поддерживаемых 0x2/0x3 сохраняется установленный vbmeta.
+          • Нужны разблокированный загрузчик, доступ к /data и отсутствие незавершённого OTA. До записи сохраните копию ZIP отката вне телефона. При ошибке записи оставайтесь в Recovery.
+          • Проверки на ARM64 и тестовых образах. Загрузка на конкретных портах HyperOS 3/4, тач после сна, USB OTG с периферией, откат на телефоне и 24–72 часа стабильности требуют испытаний.
+
+          Release candidate. Same kernels as 108. Device boot, physical OTG, touch after suspend and on-device rollback remain unconfirmed. Keep an off-device backup.
+          NOTES
+          printf '\nSHA-256 `%s`\n' "$(sha256sum "$FILE" | cut -d' ' -f1)" >> notes
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" "$FILE" --target "$GITHUB_SHA" --prerelease --title 'Marble 110 RC1 · Linux 6.6.167 · Nova + Rootless' --notes-file notes
+          fi
+          gh release view "$TAG" --json url,isDraft,isPrerelease,assets | tee release.json
+          jq -e --arg file "$FILE" '(.isDraft==false and .isPrerelease==true and [.assets[].name]==[$file])' release.json
+          gh release download "$TAG" -p "$FILE" -D verify
+          cmp "$FILE" "verify/$FILE"
+          sha256sum "verify/$FILE"
