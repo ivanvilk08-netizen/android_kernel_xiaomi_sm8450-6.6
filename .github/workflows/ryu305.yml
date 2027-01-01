@@ -1,0 +1,41 @@
+name: Check public RYUOS marble 3.0.5.0 image digests
+on:
+  push:
+    branches: [work/ryu305-inspect]
+    paths: [.github/workflows/ryu305.yml]
+permissions: {}
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [CN261226, EU261230]
+    steps:
+      - name: Read public archive without executing any ROM contents
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          set -euo pipefail
+          file="RYUOS_MARBLE_OS3.0.5.0.VMRCNXM_$VERSION.zip"
+          path="projectzk/ProjectRYU/RYU-${VERSION:0:2}/RYUOS3/$file"
+          for host in downloads.sourceforge.net netix.dl.sourceforge.net phoenixnap.dl.sourceforge.net pilotfiber.dl.sourceforge.net; do
+            echo "$host"
+            if curl -fsSL --proto '=https' --connect-timeout 12 --max-time 480 --speed-limit 32768 --speed-time 30 --max-filesize 7000000000 "https://$host/project/$path" -o base.zip && python3 -c 'import zipfile; assert zipfile.is_zipfile("base.zip")'; then break; fi
+          done
+          python3 - <<'PY'
+          import zipfile,hashlib,os,re
+          with zipfile.ZipFile("base.zip") as z:
+              sizes=dict(boot=201326592,dtbo=25165824,vendor_boot=100663296,vbmeta=131072,vbmeta_system=131072)
+              print("archive",os.path.getsize("base.zip"),"entries",len(z.filelist))
+              for info in z.infolist():
+                  name=info.filename.split("/")[-1]
+                  if not re.fullmatch(r"[a-zA-Z0-9._-]{1,120}",name):continue
+                  if info.file_size>50000000 or name.endswith((".img",".bin",".zst")): print("file",name,info.file_size)
+                  part=name.removesuffix(".img")
+                  if part not in sizes or info.file_size>sizes[part]:continue
+                  with z.open(info) as f: data=f.read(sizes[part]+1)
+                  assert len(data)==info.file_size
+                  print("part",part,len(data),hashlib.sha256(data).hexdigest(),"zero-padded",hashlib.sha256(data.ljust(sizes[part],b'\0')).hexdigest())
+          PY
