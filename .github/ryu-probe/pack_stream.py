@@ -15,7 +15,9 @@ with zipfile.ZipFile(src) as z, zipfile.ZipFile(out,'w') as result:
     updates['runtime/bin/marble-vendor']=b'#!/system/bin/sh\nexec "$MARBLE_RUNTIME/lib/ld-linux-aarch64.so.1" --library-path "$MARBLE_RUNTIME/lib" "$MARBLE_RUNTIME/bin/marble-erofs" --workers=2 "$@"\n'
     checks=z.read('checks.sha256').decode()
     for n,b in updates.items():
-        compile(b,n,'exec')
+        if n.endswith('.py'):compile(b,n,'exec')
+        elif n.endswith('marble-vendor'):subprocess.run(['sh','-n'],input=b,check=True)
+        else:assert b.startswith(b'\x7fELF') and b[18:20]==b'\xb7\x00'
         if n in z.namelist():
             old=sha(z.read(n))+'  '+n
             assert checks.count(old)==1
