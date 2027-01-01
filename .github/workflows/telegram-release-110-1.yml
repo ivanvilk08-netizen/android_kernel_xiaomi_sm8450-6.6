@@ -1,0 +1,36 @@
+name: Telegram Marble 110.1 release (once)
+on:
+  push:
+    branches: [work/marble110]
+    paths: ['.github/workflows/telegram-release-110-1.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.event.before == '4d9e7e0d4d9a8c65db0246866c3d10a8231357d8' && github.run_attempt == 1 && github.repository == 'ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 058621b24d6cbc8e371f0c9075baa97d7c070e6f
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Verify the configured channel and send one bilingual post
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os, sys
+          sys.path.insert(0, ".github/scripts")
+          from telegram_marble import verify_channel, telegram_call
+          channel = "@MarbleKernelUpdates"
+          message = "💎 <b>Marble Kernel 110.1</b>\nPOCO F5 · Redmi Note 12 Turbo\nLinux 6.6.167  /  Nova + Rootless  /  294.6 MB\n\n🇷🇺 <b>Обновление установщика</b>\n\nТеперь Recovery показывает SHA-256 резервного ZIP. После подтверждения прошивки установщик ещё раз проверяет копию. Если файл удалён или изменён, запись разделов не начнётся.\n\nПеред установкой также проверяются профили, правила vendor и DTBO. Установщик сверяет 86 ранних драйверов из <code>vendor_boot</code> с комплектом из 441 модуля в <code>vendor_dlkm</code>.\n\n<b>Уже на 110?</b> Ядра и драйверы остались прежними. Обновляться ради FPS или автономности не нужно.\n\n📌 Скопируйте ZIP отката на другое устройство, оставив оригинал на телефоне. Для 110.1 провели статический аудит 40 направлений. На телефоне эту версию не испытывали.\n\n━━━━━━━━━━━━━━\n\n🇬🇧 <b>Installer update</b>\n\nRecovery now displays the SHA-256 checksum of your restore ZIP. Once you confirm the flash, the installer checks the backup again. If the file is missing or has changed, the installer stops before writing any partitions.\n\nIt also checks device profiles, vendor rules and DTBO, then matches the 86 early drivers in <code>vendor_boot</code> against the 441 modules in <code>vendor_dlkm</code>.\n\n<b>Already on 110?</b> The kernels and drivers are unchanged. You can skip this update if you’re looking for higher FPS or longer battery life.\n\n📌 Copy the restore ZIP to another device and keep the original on your phone. We reviewed 40 areas of the build through static analysis. This version hasn’t been tested on a phone.\n\n⬇️ <a href=\"https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/download/marble-110.1/Marble110.1-6.6.167-Combined.zip\"><b>Скачать ZIP · Download ZIP</b></a>\n📋 <a href=\"https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/tag/marble-110.1\">Условия установки · Installation notes</a>\n🔎 <a href=\"https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/blob/4d9e7e0d4d9a8c65db0246866c3d10a8231357d8/.github/release1101/MARBLE110.1.md\">Отчёт по 40 направлениям · Full review (RU)</a>\n\n#MarbleKernel #POCOF5 #RedmiNote12Turbo"
+          assert len(message.encode("utf-16-le")) // 2 < 4096
+          token = os.environ["TELEGRAM_BOT_TOKEN"]
+          chat = verify_channel(token,channel)
+          assert chat["type"]=="channel"
+          result = telegram_call(token,"sendMessage",{"chat_id":str(chat["id"]),"text":message,"parse_mode":"HTML","disable_web_page_preview":"true"})
+          assert result["chat"]["id"]==chat["id"] and result["message_id"]>0
+          print("Published https://t.me/MarbleKernelUpdates/"+str(result["message_id"]))
+          PY
