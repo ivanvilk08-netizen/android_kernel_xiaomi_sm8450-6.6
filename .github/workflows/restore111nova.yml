@@ -1,0 +1,46 @@
+name: Extract unmodified Marble 111 Nova recovery for rollback
+on:
+  push:
+    branches: [work/marble-recovery-402]
+    paths: ['.github/workflows/restore111nova.yml']
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download and pin original release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download marble-111 -R "$GITHUB_REPOSITORY" -p Marble111-6.6.167-Finale.zip -O base.zip
+          echo '99a6d3aa53bb7bd080da69c0a513db523c452a7fb45ecb14f5c701ba8e4d2f42  base.zip' | sha256sum -c -
+      - name: Reconstruct identical signed Nova partition without re-signing
+        run: |
+          mkdir out
+          python3 - <<'PY'
+          import zipfile,json,hashlib,struct
+          from pathlib import Path
+          z=zipfile.ZipFile('base.zip')
+          a,b=[z.read('recovery/skyward-'+n+'-nova') for n in ('v4','avb-footer')]
+          assert [hashlib.sha256(d).hexdigest() for d in (a,b)]==json.loads(z.read('profile.json'))['recovery82']['nova']
+          assert a[:8]==b'ANDROID!' and struct.unpack_from('<I',a,8)[0]==0
+          assert b[:4]==b'AVBf' and len(b)==64 and len(a)<100663296-64
+          p=Path('out/Marble111-Nova-original-recovery.img')
+          p.write_bytes(a)
+          with p.open('r+b') as f:
+              f.seek(100663296-64)
+              f.write(b)
+          assert p.read_bytes()==a.ljust(100663296-64,b'\0')+b
+          Path('avbtool.py').write_bytes(z.read('stage/avbtool.py'))
+          PY
+          python3 avbtool.py verify_image --image out/Marble111-Nova-original-recovery.img
+          cd out
+          sha256sum *.img | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Original-Marble111-Nova-Recovery
+          path: out/
+          if-no-files-found: error
+          compression-level: 0
