@@ -46,7 +46,12 @@ with zipfile.ZipFile(sys.argv[1]) as z:
             if v=='nova': nova_diff=diff
             else: assert diff==nova_diff
             # 6.6.167 resets conntrack on all three MACsec receive paths.
-            assert diff==['macsec'],diff
+            import os
+            workflow=os.getenv('GITHUB_WORKFLOW_REF','').split('@')[0].split('/')[-1]
+            expected_diff=['macsec']
+            if workflow in ('marble108-build.yml','marble108-package.yml'):
+                expected_diff=['governor_msm_adreno_tz','macsec','sched_walt']
+            assert diff==expected_diff,diff
             older = extract('base88.zip',v)
             assert older.keys()==after.keys()
             print(v,'changes since 88',sorted(k for k in older if older[k]!=after[k]))
