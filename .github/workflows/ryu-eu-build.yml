@@ -5,6 +5,7 @@ on:
     paths: ['.github/ryu-eu/**','.github/workflows/ryu-eu-build.yml']
 permissions:
   contents: read
+  actions: read
 jobs:
   eu:
     runs-on: ubuntu-24.04-arm
@@ -16,9 +17,67 @@ jobs:
             .github/ryu-eu
             .github/marble68
           persist-credentials: false
-      - name: Inspect source LP geometry and slot copies
+      - uses: actions/cache/restore@v4
+        id: src
+        with:
+          path: input
+          key: marble-ryu-eu261230-02
+      - name: Fetch RYUOS EU261230 and check sparse super and image digests
+        if: steps.src.outputs.cache-hit != 'true'
+        run: python3 -u .github/ryu-eu/fetch.py
+      - uses: actions/cache/save@v4
+        if: steps.src.outputs.cache-hit != 'true'
+        with:
+          path: input
+          key: marble-ryu-eu261230-02
+      - name: Check RYUOS EROFS and original kernel package
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          python3 .github/ryu-eu/header.py
-          df -h .
-          which lpmake lpdump simg2img || true
-          apt-cache search 'liblp|libsparse|lpmake|android-sdk-libsparse|android-libfec' | head -30
+          gh release download marble-111 -R "$GITHUB_REPOSITORY" -p Marble111-6.6.167-Finale.zip -O base.zip
+          echo '99a6d3aa53bb7bd080da69c0a513db523c452a7fb45ecb14f5c701ba8e4d2f42  base.zip' | sha256sum -c -
+          sha256sum input/*
+          file input/*
+          python3 - <<'PY'
+          import struct,pathlib
+          for p in pathlib.Path('input').glob('*.img'):
+              sb=p.open('rb').read(4096)[1024:]
+              if sb[:4]==bytes.fromhex('e2e1f5e0'):
+                  length=struct.unpack_from('<I',sb,36)[0]<<sb[12]
+                  print(p.name,'erofs',length,'padding',p.stat().st_size-length)
+          PY
+          unzip -q base.zip 'stage/*'
+          PYTHONPATH=stage python3 - <<'PY'
+          import stage as st
+          from pathlib import Path
+          src={p.stem:p for p in Path("input").glob("*.img")}
+          limits={n:p.stat().st_size for n,p in src.items()}
+          print(st.detect(src,limits))
+          print(st.ext106.preflight(src,limits))
+          PY
+      - name: Verify integration archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18412054767/zip" > kit.zip
+          echo 'cfc705fd2f7841408ae06b6146b6c78083fbcb825856858ae61ba3d6a4b4aa74  kit.zip' | sha256sum -c -
+          unzip -q kit.zip -d kit
+          (cd kit && sha256sum -c SHA256SUMS)
+          sudo apt-get update -qq
+          sudo apt-get install -y xdelta3 android-sdk-libsparse-utils
+      - name: Rebuild AVB chains and verify sparse super readback
+        run: PYTHONPATH="$PWD/stage" python3 -Bu .github/ryu-eu/full.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Marble111.1-RYUOS-EU261230-nova-AVB-LAB
+          path: out/nova/
+          retention-days: 5
+          if-no-files-found: error
+          compression-level: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Marble111.1-RYUOS-EU261230-rootless-AVB-LAB
+          path: out/rootless/
+          retention-days: 5
+          if-no-files-found: error
+          compression-level: 1
