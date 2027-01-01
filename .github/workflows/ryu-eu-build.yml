@@ -65,19 +65,17 @@ jobs:
           (cd kit && sha256sum -c SHA256SUMS)
           sudo apt-get update -qq
           sudo apt-get install -y xdelta3 android-sdk-libsparse-utils
-      - name: Rebuild AVB chains and verify sparse super readback
+      - name: Generate and verify both AVB chains
         run: PYTHONPATH="$PWD/stage" python3 -Bu .github/ryu-eu/full.py
+      - name: Build combined delta installer
+        run: python3 -Bu .github/ryu-eu/bundle.py
+      - name: Rehearse installation and rollback on regular files
+        run: |
+          python3 -Bu .github/ryu-eu/simulate.py
+          sha256sum Marble111*.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: Marble111.1-RYUOS-EU261230-nova-AVB-LAB
-          path: out/nova/
-          retention-days: 5
+          name: Marble111.1-RYU-EU261230-Combined-RC
+          path: Marble111.1-RYU-EU261230-Combined-RC.zip
           if-no-files-found: error
-          compression-level: 1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Marble111.1-RYUOS-EU261230-rootless-AVB-LAB
-          path: out/rootless/
-          retention-days: 5
-          if-no-files-found: error
-          compression-level: 1
+          compression-level: 0

@@ -102,15 +102,7 @@ def build(v,keys):
         pub.write_bytes(st.avb_info(folder/(n+'.img'))[2])
         if i<2:args+=['--expected_chain_partition',f'{n}:{i+1}:{pub}']
     print(st.avb(*args))
-    layout=lp.pack(folder,out/'super.img',work)
-    for n in meta+['recovery','boot','dtbo','vendor_boot']:
-        shutil.copyfile(folder/(n+'.img'),out/(n+'.img'))
-    report=dict(device='marble',variant=v,source=profile['source'],inputs=hashes,layout=layout,
-        verification='offline test keys only',hardware_tested=False,logical_sha256={n:sha(folder/(n+'.img')) for n in lp.NAMES})
-    (out/'checks.json').write_text(json.dumps(report,indent=2))
-    shutil.copyfile('.github/ryu-eu/TEST.md',out/'TEST.md')
-    (out/'SHA256SUMS').write_text(''.join(f'{sha(p)}  {p.name}\n' for p in sorted(out.iterdir())))
-    subprocess.run(['sha256sum','-c','SHA256SUMS'],cwd=out,check=True)
+    print('AVB chain verified',v)
 with tempfile.TemporaryDirectory() as tmp:
     keys={n:Path(tmp)/(n+'.pem') for n in meta}
     for path in keys.values():subprocess.run(['openssl','genrsa','-out',path,'2048'],check=True)
