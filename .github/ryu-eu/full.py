@@ -84,7 +84,9 @@ def build(v,keys):
         recovery=folder/'recovery.img'
         recovery.write_bytes(b.ljust(100663296-64,b'\0')+f)
         h=st.avb_info(recovery)[0]
-        assert h.rollback_index>=1 and st.signed_metadata(recovery,h)
+        assert h.rollback_index>=1 and h.algorithm_type and not h.flags
+        print(st.avb('info_image','--image',recovery))
+        print(st.avb('verify_image','--image',recovery))
     replacements={}
     for n in lp.NAMES+['boot','vendor_boot','dtbo']:
         path=folder/(n+'.img')
