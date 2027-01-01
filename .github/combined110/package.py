@@ -24,7 +24,7 @@ with zipfile.ZipFile(base) as z:
         assert z.namelist()==dst.namelist()
         for n in z.namelist():
             assert dst.read(n)==(changes[n] if n in changes else z.read(n)),n
-        dst.extractall('trial',[n for n in dst.namelist() if n.startswith('stage/')])
+        dst.extractall('trial',['install.sh']+[n for n in dst.namelist() if n.startswith('stage/')])
 sys.path.insert(0,str(Path('trial/stage').resolve()))
 import stage as st
 for n in ['boot','vendor_boot','dtbo']:

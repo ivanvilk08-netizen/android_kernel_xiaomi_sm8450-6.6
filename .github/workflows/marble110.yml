@@ -46,7 +46,7 @@ jobs:
           python3 package.py
           python3 test_combined.py --native
           python3 ../scripts/test107.py trial
-          sudo python3 ../scripts/test_ext107.py trial/stage --local
+          sudo python3 test_ext110.py trial/stage --local
       - name: Audit boot, both panels, USB OTG, DTBO, recovery and drivers
         run: |
           set -euo pipefail
