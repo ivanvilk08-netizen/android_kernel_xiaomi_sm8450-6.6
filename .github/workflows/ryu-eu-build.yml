@@ -55,27 +55,37 @@ jobs:
           print(st.detect(src,limits))
           print(st.ext106.preflight(src,limits))
           PY
-      - name: Verify integration archive
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Prepare reproducible EROFS and bundled ARM tools
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18412054767/zip" > kit.zip
-          echo 'cfc705fd2f7841408ae06b6146b6c78083fbcb825856858ae61ba3d6a4b4aa74  kit.zip' | sha256sum -c -
-          unzip -q kit.zip -d kit
-          (cd kit && sha256sum -c SHA256SUMS)
-          sudo apt-get update -qq
-          sudo apt-get install -y xdelta3 android-sdk-libsparse-utils
-      - name: Generate and verify both AVB chains
-        run: PYTHONPATH="$PWD/stage" python3 -Bu .github/ryu-eu/full.py
-      - name: Build combined delta installer
+          unzip -q base.zip 'runtime/*' 'tools/busybox'
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('stage/recipes.py')
+          s=p.read_text()
+          token='args = [mkfs, "--quiet"'
+          assert s.count(token)==1
+          p.write_text(s.replace(token,'args = [mkfs, "-U", {"vendor":"a4684f59-96e8-47e1-a668-fe875ed6b40b","vendor_dlkm":"c2249ed5-ca15-439a-b673-cb75b45deade"}[partition], "--quiet"'))
+          PY
+          chmod +x tools/busybox runtime/bin/* runtime/lib/ld-linux-aarch64.so.1
+          sed -i '1c#!/bin/sh' runtime/bin/{marble-python,openssl,mkfs.erofs,lz4}
+      - name: Build reference images and verify both AVB chains
+        run: sudo env PATH="$PWD/runtime/bin:$PATH" MARBLE_RUNTIME="$PWD/runtime" PYTHONPATH="$PWD/stage" marble-python .github/ryu-eu/full.py
+      - name: Pack compact installer under 294 MB
         run: python3 -Bu .github/ryu-eu/bundle.py
-      - name: Rehearse installation and rollback on regular files
+      - name: Test packaged ARM runtime and both installation and restore paths
         run: |
-          python3 -Bu .github/ryu-eu/simulate.py
-          sha256sum Marble111*.zip
+          zip=Marble111.1-RYU-EU261230-Combined-RC2.zip
+          tools/busybox unzip -q "$zip" 'runtime/*' 'stage/*' install.sh checks.sha256 -d trial
+          (cd trial && sha256sum -c checks.sha256 >/dev/null)
+          tools/busybox sh -n trial/install.sh
+          chmod +x trial/runtime/bin/* trial/runtime/lib/ld-linux-aarch64.so.1
+          sed -i '1c#!/bin/sh' trial/runtime/bin/{marble-python,openssl,mkfs.erofs,lz4}
+          cp .github/ryu-eu/simulate.py trial/stage/
+          sudo env MARBLE_RUNTIME="$PWD/trial/runtime" PATH="$PWD/trial/runtime/bin:$PATH" marble-python trial/stage/simulate.py
+          sha256sum "$zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: Marble111.1-RYU-EU261230-Combined-RC
-          path: Marble111.1-RYU-EU261230-Combined-RC.zip
+          name: Marble111.1-RYU-EU261230-Combined-RC2
+          path: Marble111.1-RYU-EU261230-Combined-RC2.zip
           if-no-files-found: error
           compression-level: 0

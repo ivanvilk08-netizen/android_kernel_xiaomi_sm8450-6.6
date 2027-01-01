@@ -19,7 +19,7 @@ ui() {
     printf '%s\n' "$1" >&2
     printf 'ui_print %s\nui_print\n' "$1" >&3
 }
-ui "Marble 111.1 RYUOS EU261230 RC / Nova + Rootless"
+ui "Marble 111.1 RYUOS EU261230 Compact RC2 / Nova + Rootless"
 fail() {
     ui "ERROR: $1"
     if test "$started" = yes; then
@@ -187,7 +187,7 @@ test "$(size "$physical/super")" = 9663676416 || fail "Wrong super capacity"
 test -d /data/media/0/Download && awk '$5=="/data" && $0 !~ / - tmpfs /{ok=1} END{exit !ok}' "$mountinfo" || fail "Decrypt user storage in TWRP"
 mkdir -p /data/local/tmp || fail "No staging storage"
 runtime_stage=$(mktemp -d /data/local/tmp/marble-eu.XXXXXX) || fail "Cannot allocate stage"
-test "$(df -Pk "$runtime_stage"|awk 'END{print $4}')" -ge 4194304 || fail "Need 4 GiB free in /data"
+test "$(df -Pk "$runtime_stage"|awk 'END{print $4}')" -ge 6291456 || fail "Need 6 GiB free in /data"
 unzip -p "$ZIPFILE" checks.sha256 >"$WORK/sums" && test "$(sum "$WORK/sums")" = "__CHECKS__" || fail "Corrupt checks"
 unzip -q "$ZIPFILE" 'runtime/*' 'stage/*' -d "$runtime_stage" || fail "Cannot extract runtime"
 (cd "$runtime_stage" && sha256sum -c "$WORK/sums" > /dev/null) || fail "Runtime integrity failure"
@@ -253,3 +253,4 @@ saved=/sdcard/Download/Marble1111-EU-backup.zip
 run_eu "$mode" "$variant" || fail "Check log before rebooting"
 ui "Marble 111.1 $mode OK. Readback verified."
 exit 0
+

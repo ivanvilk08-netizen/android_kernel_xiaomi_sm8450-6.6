@@ -6,11 +6,16 @@ from stage import avbtool
 import lp
 assert __debug__
 sha=lp.filehash
-src={p.stem:p for p in Path('input').glob('*.img')}
-kit=Path('kit')
-profile=json.loads((kit/'profile.json').read_text())
-hashes={n:sha(p) for n,p in src.items()}
-assert all(hashes[n]==h for n,h in profile['original_sha256'].items())
+src={p.stem:p.resolve() for p in Path('input').glob('*.img')}
+import rebuild
+limits={n:p.stat().st_size for n,p in src.items()}
+original={n:sha(p) for n,p in src.items()}
+assert original['vendor_boot']=='0ca0050eb28a3c92d74cd0741f69695867a5364ad7f848c529ae0c048e5ae71b'
+assert original['boot']=='e4df49671a7195b7b2bf1c0a0aaa712625eb385f46d92991ca0fccb1c197d515'
+assert original['vbmeta']=='524966c3a357eadcf15411d79c2c9469d86098e071c5c81d2e0767cddc865edd'
+assert original['vbmeta_system']=='19257a52de8eafe1af783e2ca9e3a98e1a643533e567521bb5721939f9d0dcd5'
+assert limits['vendor']==1585061888 and limits['vendor_dlkm']==28925952
+
 meta=['vbmeta_system','vbmeta']
 info={n:st.avb_info(src[n]) for n in meta}
 assert st.only_hash(info['vbmeta'][1],'vbmeta_system').public_key==info['vbmeta_system'][2]
@@ -18,7 +23,7 @@ for n in meta:
     assert st.signed_metadata(src[n],info[n][0])=='SHA256_RSA2048'
 orig=info['vbmeta'][1]+info['vbmeta_system'][1]
 fixed=['system','product','system_ext','mi_ext','odm']
-work=Path('work')
+work=Path('work').resolve()
 work.mkdir()
 for n in fixed:
     p=work/(n+'.img')
@@ -30,7 +35,7 @@ for n in fixed:
     shutil.copyfile(src[n],p)
     st.avb('add_hashtree_footer','--image',p,'--partition_name',n,'--partition_size',limit,
            '--hash_algorithm',d.hash_algorithm,'--salt',d.salt.hex(),'--do_not_generate_fec')
-    with p.open('rb') as f: assert st.digest(f,size).hex()==hashes[n]
+    with p.open('rb') as f: assert st.digest(f,size).hex()==original[n]
     assert p.stat().st_size==limit
     print('preserved EROFS',n,size,limit)
 
@@ -70,19 +75,9 @@ def build(v,keys):
     out=Path('out')/v
     out.mkdir(parents=True)
     for n in fixed: (folder/(n+'.img')).hardlink_to(work/(n+'.img'))
-    for n in ['boot','dtbo','vendor_boot']: shutil.copyfile(kit/v/(n+'.img'),folder/(n+'.img'))
-    assert st.boot_parts((folder/'boot.img').read_bytes())[1]==(kit/v/'Image').read_bytes()
-    for n in ['vendor','vendor_dlkm']:
-        p=folder/(n+'.img')
-        subprocess.run(['xdelta3','-d','-B','536870912','-s',src[n],kit/v/(p.name+'.delta'),p],check=True)
-        assert sha(p)==profile['variants'][v][n]['padded_sha256']
     with zipfile.ZipFile('base.zip') as archive:
-        suffix='-nova' if v=='nova' else ''
-        b,f=[archive.read('recovery/'+x+suffix) for x in ['skyward-v4','skyward-avb-footer']]
-        assert [hashlib.sha256(x).hexdigest() for x in (b,f)]==json.loads(archive.read('profile.json'))['recovery82'][v]
-        assert len(f)==64 and len(b)+64<=100663296
+        rebuild.kernel(archive,v,src,folder)
         recovery=folder/'recovery.img'
-        recovery.write_bytes(b.ljust(100663296-64,b'\0')+f)
         h=st.avb_info(recovery)[0]
         assert h.rollback_index>=1 and h.algorithm_type and not h.flags
         print(st.avb('info_image','--image',recovery))
@@ -107,3 +102,4 @@ with tempfile.TemporaryDirectory() as tmp:
     keys={n:Path(tmp)/(n+'.pem') for n in meta}
     for path in keys.values():subprocess.run(['openssl','genrsa','-out',path,'2048'],check=True)
     for v in ['nova','rootless']:build(v,keys)
+

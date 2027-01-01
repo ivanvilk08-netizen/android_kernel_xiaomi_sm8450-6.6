@@ -78,29 +78,8 @@ class Engine:
                 elif n!='recovery':
                     require(copy_range(self.files[n],None,0,self.target[n][0])==self.inputs[n],n+' original content mismatch')
     def stage(self,z):
-        print('Reconstructing kernel and driver images',flush=True)
-        for n in physical+('vendor_dlkm',):
-            with z.open(self.v+'/'+n) as r,img(self.tmp,n).open('xb') as w:shutil.copyfileobj(r,w,M)
-        for n in set(lp.NAMES)-set(e.vendors):
-            with img(self.tmp,n).open('xb') as w,z.open('common/'+n) as r:
-                shutil.copyfileobj(r,w,M)
-        pool=self.tmp/'blocks'
-        with z.open('common/blocks') as r,pool.open('xb') as w:shutil.copyfileobj(r,w,M)
-        table=z.read(self.v+'/map')
-        start,size=e.old['vendor']
-        require(len(table)*1024==size,'Wrong vendor block count')
-        with pool.open('rb') as r,img(self.tmp,'vendor').open('xb') as w:
-            for (i,) in struct.iter_unpack('<i',table):
-                if i>=0:
-                    require(i*4096<size,'Invalid source offset')
-                    self.super.seek(start+i*4096)
-                    b=self.super.read(4096)
-                else:
-                    r.seek((-1-i)*4096)
-                    b=r.read(4096)
-                require(len(b)==4096,'Incomplete vendor data')
-                w.write(b)
-        pool.unlink()
+        import rebuild
+        rebuild.prepare(self,z,copy_range,img)
         self.verify_stage()
     def verify_stage(self):
         for n in physical+tuple(lp.NAMES):
@@ -230,3 +209,4 @@ if __name__=='__main__':
                 ctx.validate()
                 ctx.restore()
             else:raise ValueError(mode)
+
