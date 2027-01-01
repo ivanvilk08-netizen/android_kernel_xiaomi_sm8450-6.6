@@ -115,14 +115,15 @@ with zipfile.ZipFile('part.zip') as archive,archive.open(item.filename) as src:
                         regions.append((sector*512,(sector+secs)*512,name,dest))
                         dest+=secs*512
                     print('region',name,dest)
-                    if name in ('vendor','vendor_dlkm'):(folder/(name+'.img')).touch()
+                    (folder/(name+'.img')).touch()
             for a,c,name,dest in regions:
                 lo=max(pos,a);hi=min(pos+length,c)
-                if lo<hi and name in ('vendor','vendor_dlkm'):
+                if lo<hi:
                     with (folder/(name+'.img')).open('r+b') as f:
                         f.seek(lo-a+dest);f.write(b[lo-pos:hi-pos])
             pos+=length
     assert pos==bs*blocks and not src.read(1)
+    assert H.hexdigest()=='c427a1c290ae4a0afd21c43debcc7649b40a5e8dcc5b2262c80715f680a1404f'
     print('super raw SHA256',H.hexdigest())
 for name,size in [('vendor',1585061888),('vendor_dlkm',28925952)]:
     f=folder/(name+'.img');assert f.stat().st_size==size
