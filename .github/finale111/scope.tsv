@@ -1,0 +1,40 @@
+CPU и планировщик|sched-walt.ko qcom-cpufreq-hw.ko PREEMPT UCLAMP_TASK|Миграции потоков и время на PRIME
+Плавность 120 Гц|msm_drm.ko SYNC_FILE TRACEPOINTS|Пропуски кадров и p95/p99
+GPU|msm_kgsl.ko governor_msm_adreno_tz.ko|Переход GMU в простой
+Оперативная память|LRU_GEN_ENABLED MEMCG PSI zram.ko|Перезапуски приложений на 8 и 12 ГБ
+Автономность|SUSPEND CPU_IDLE qcom_lpm.ko qcom_cpuss_sleep_stats.ko|Доля сна и расход за ночь
+Таймеры|HIGH_RES_TIMERS NO_HZ_IDLE @hrtimer_start_range_ns|Причины фоновых пробуждений
+Накопитель|ufs-qcom.ko SCSI_UFS_CRYPTO @blk_mq_submit_bio|Задержки записи и выход из сна
+Связь|qca_cld3_qca6490.ko btqca.ko rmnet_core.ko|Связь после сна, Wi-Fi и Bluetooth
+Экран и тач|xiaomi_touch.ko goodix_ts.ko msm_drm.ko|Яркость в нитах и первое касание
+TikTok|msm_video.ko msm_kgsl.ko mi_thermal_interface.ko|Температура при просмотре видео
+Аккумулятор|qti_battery_charger_main.ko THERMAL|Нагрев и скорость зарядки
+Периферия|camera.ko nfc.ko sensors_ssc.ko lpass_cdc_dlkm.ko|Камера, NFC, датчики и звук
+DTBO, образ|!dtbo|Работа наложения на устройстве
+Загрузка|!boot PSTORE_RAM|Старт конкретного порта и Android
+Адаптивное ускорение|sched-walt.ko CPU_FREQ_STAT HZ=250|Отклик на серии касаний
+Диагностика|FTRACE PERF_EVENTS PSTORE_CONSOLE IKCONFIG_PROC|Доступность журналов в прошивке
+Обновление базы|!linux MODVERSIONS|Регрессии на конкретной прошивке
+DTBO, панели|!panels|Обе панели, AOD и переключение частоты
+vendor_dlkm|!late EROFS_FS_ZIP_DEFLATE EROFS_FS_ZIP_LZMA|Вместимость раздела на каждом порте
+vendor_boot|!early|Загрузка ранних драйверов
+boot.img|!image|Принятие образа загрузчиком
+Binder IPC|ANDROID_BINDER_IPC ANDROID_BINDERFS @binder_transaction|Задержки транзакций
+Пропускная способность памяти|bwmon.ko icc-rpmh.ko INTERCONNECT|Пропускная способность под нагрузкой
+Аппаратные прерывания|qcom-pdc.ko IRQ_TIME_ACCOUNTING GENERIC_IRQ_MIGRATION|Распределение прерываний по ядрам
+Workqueue|@queue_work_on @wq_worker_sleeping|Задержка выполнения и фоновые очереди
+Android Power HAL|ENERGY_MODEL UCLAMP_TASK_GROUP @cpu_latency_qos_update_request|Реакция HAL конкретного ROM на подсказки
+Компилятор и оптимизация|LTO_CLANG_THIN CFI_CLANG|Вклад в скорость и энергопотребление
+Совместимость Android|ANDROID_VENDOR_HOOKS ANDROID_KABI_RESERVE SECURITY_SELINUX|HyperOS 3/4 и сторонние порты
+Virtual A/B и OTA|!ota|Реальное обновление, слияние снимков
+Защита от бутлупов|!rollback|Загрузка и реальный откат
+USB и контроллер питания|USB_DWC3_DUAL_ROLE USB_ROLE_SWITCH USB_HID dwc3-msm.ko ucsi_qti_glink.ko qti_pmic_glink.ko|Мышь и накопитель в Recovery
+Аппаратное декодирование|msm_video.ko videocc-waipio.ko|Использование декодера приложениями
+Игровая производительность|SCHED_THERMAL_PRESSURE CPU_FREQ_THERMAL msm_kgsl.ko|FPS, троттлинг, температура
+Долговременная стабильность|LOCKUP_DETECTOR RCU_STALL_COMMON PSTORE|Прогон 24–72 ч исключён из выпуска
+Автоматический контроль качества|!ci MODULE_SIG_ALL MODULE_SIG_SHA256|Поведение драйверов при загрузке
+SMMU и IOMMU|ARM_SMMU=m IOMMU_SUPPORT arm_smmu.ko|Ошибки отображения памяти
+DMA-BUF|DMABUF_HEAPS DMABUF_SYSFS_STATS qcom_dma_heaps.ko @dma_buf_attach|Утечки и задержки буферов
+Android Freezer|CGROUP_FREEZER SUSPEND_FREEZER @try_to_freeze_tasks|Ошибки заморозки процессов
+RCU и блокировки|PREEMPT_RCU MUTEX_SPIN_ON_OWNER @synchronize_rcu|Зависания и конкуренция под нагрузкой
+Аудит кода Marble|!code|Полная ручная ревизия дерева Linux и сторонних драйверов

@@ -51,6 +51,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
             expected_diff=['macsec']
             if workflow in ('marble108-build.yml','marble108-package.yml'):
                 expected_diff=['governor_msm_adreno_tz','macsec','sched_walt']
+            if workflow=='marble111-package.yml':
+                expected_diff=['governor_msm_adreno_tz','macsec','msm_video','sched_walt','ufs_qcom','zram']
             assert diff==expected_diff,diff
             older = extract('base88.zip',v)
             assert older.keys()==after.keys()
@@ -113,5 +115,3 @@ with zipfile.ZipFile(sys.argv[1]) as z:
                 assert z.read(n)==prior.read(n),n
         assert meta['bt_hal_backport'].endswith('@6d7431efb8a676710e42f44f5c23652be9308abc')
     print('106 generic preservation, R2 migration, stale DTB rejection and driver checks passed')
-
-
