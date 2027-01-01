@@ -1,0 +1,48 @@
+name: Marble 111.1 RYUOS EU261230 kernel integration
+on:
+  push:
+    branches: [work/marble1111-ryu-eu]
+    paths: ['.github/ryu-eu/**','.github/workflows/ryu-eu-build.yml']
+permissions:
+  contents: read
+jobs:
+  eu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: |
+            .github/ryu-eu
+            .github/marble68
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: src
+        with:
+          path: input
+          key: marble-ryu-eu261230-01
+      - name: Fetch RYUOS EU261230 and check sparse super and image digests
+        if: steps.src.outputs.cache-hit != 'true'
+        run: python3 -u .github/ryu-eu/fetch.py
+      - uses: actions/cache/save@v4
+        if: steps.src.outputs.cache-hit != 'true'
+        with:
+          path: input
+          key: marble-ryu-eu261230-01
+      - name: Check RYUOS EROFS and original kernel package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download marble-111 -R "$GITHUB_REPOSITORY" -p Marble111-6.6.167-Finale.zip -O base.zip
+          echo '99a6d3aa53bb7bd080da69c0a513db523c452a7fb45ecb14f5c701ba8e4d2f42  base.zip' | sha256sum -c -
+          sha256sum input/*
+          file input/*
+          unzip -q base.zip 'stage/*'
+          PYTHONPATH=stage python3 - <<'PY'
+          import stage as st
+          from pathlib import Path
+          src={p.stem:p for p in Path("input").glob("*.img")}
+          limits={n:p.stat().st_size for n,p in src.items()}
+          print(st.detect(src,limits))
+          print(st.ext106.preflight(src,limits))
+          PY
