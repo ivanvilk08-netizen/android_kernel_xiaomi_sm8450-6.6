@@ -1,0 +1,74 @@
+name: Skyward marble HyperOS 4.0.2.0 read-only Data test
+on:
+  push:
+    branches: [work/marble-recovery-402]
+    paths: ['.github/sky402/**', '.github/workflows/sky402.yml']
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: |
+            .github/scripts
+            .github/sky402
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: AMD178B/skyward
+          ref: 543f4144e6c1c372a0842a655526798d8ff36054
+          path: sky
+          persist-credentials: false
+      - name: Apply read-only Data selector
+        run: |
+          cd sky/crates/skyward-crypto/src
+          cp ../../../../.github/sky402/marble.rs .
+          printf '\n#[cfg(any(test,target_os="android"))]\nmod marble;\n' >> lib.rs
+          sed -i 's/^    Ok(entries)$/    crate::marble::select(entries)/; s@Path::new("/skyward-data-readonly").exists()@true@' data.rs
+          grep -F 'crate::marble::select(entries)' data.rs
+          grep -A1 'fn read_only()' data.rs | grep -w true
+      - name: Install pinned Rust
+        working-directory: sky
+        run: rustup toolchain install
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r29
+          add-to-path: false
+      - name: Install cargo ndk
+        working-directory: sky
+        run: |
+          echo "ANDROID_NDK_HOME=${{ steps.ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
+          cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Host policy tests and ARM64 build
+        working-directory: sky
+        run: |
+          cargo test --locked -p skyward-crypto marble_policy
+          cargo ndk -t arm64-v8a --platform 30 build --locked --release -p skyward
+          cp target/aarch64-linux-android/release/skyward ../recovery
+          readelf -d ../recovery | grep NEEDED
+      - name: Retrieve verified Marble 111
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download marble-111 -R "$GITHUB_REPOSITORY" -p Marble111-6.6.167-Finale.zip -O base.zip
+          echo '99a6d3aa53bb7bd080da69c0a513db523c452a7fb45ecb14f5c701ba8e4d2f42  base.zip' | sha256sum -c -
+          sudo apt-get update -qq
+          sudo apt-get install -y lz4
+      - name: Repack both variants and verify signatures, ramdisks and modules
+        run: |
+          mkdir out
+          python3 .github/sky402/pack.py
+          git -C sky add -N crates/skyward-crypto/src/marble.rs
+          git -C sky diff > out/skyward-402.patch
+          cp .github/sky402/README.md out/
+          cd out && sha256sum *.img | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Skyward-402-Marble111-readonly
+          path: out/
+          if-no-files-found: error
+          compression-level: 0
