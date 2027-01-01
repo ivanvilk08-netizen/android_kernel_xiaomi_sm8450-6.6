@@ -1,0 +1,52 @@
+name: Marble 111.1 RYUOS EU261230 no-flash RC2 rehearsal
+on:
+  push:
+    branches: [work/marble1111-ryu-eu]
+    paths: ['.github/ryu-probe/**','.github/workflows/ryu-eu-probe.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  eu:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: |
+            .github/ryu-eu
+            .github/ryu-probe
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: src
+        with:
+          path: input
+          key: marble-ryu-eu261230-02
+      - name: Fetch RYUOS EU261230 and check sparse super and image digests
+        if: steps.src.outputs.cache-hit != 'true'
+        run: python3 -u .github/ryu-eu/fetch.py
+      - uses: actions/cache/save@v4
+        if: steps.src.outputs.cache-hit != 'true'
+        with:
+          path: input
+          key: marble-ryu-eu261230-02
+      - name: Pin RC2 and assemble no-flash package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18419893791/zip" > wrapper.zip
+          echo 'a874715784ede8cdd731efd080a2bad17e0eeb319e525f7e80066119437697dd  wrapper.zip' | sha256sum -c -
+          unzip -q wrapper.zip Marble111.1-RYU-EU261230-Combined-RC2.zip
+          python3 .github/ryu-probe/make_check.py Marble111.1-RYU-EU261230-Combined-RC2.zip
+      - name: Run both scratch builds on ARM64 and check original disk hashes
+        run: |
+          zip=Marble111.1-RYU-EU261230-CHECK-ONLY.zip
+          unzip -q "$zip" tools/busybox
+          chmod +x tools/busybox
+          tools/busybox unzip -q "$zip" 'runtime/*' 'stage/*' install.sh checks.sha256 -d trial
+          (cd trial && sha256sum -c checks.sha256 >/dev/null)
+          tools/busybox sh -n trial/install.sh
+          chmod +x trial/runtime/bin/* trial/runtime/lib/ld-linux-aarch64.so.1
+          sed -i '1c#!/bin/sh' trial/runtime/bin/{marble-python,openssl,mkfs.erofs,lz4}
+          cp .github/ryu-probe/audit_check.py trial/stage/
+          sudo env MARBLE_RUNTIME="$PWD/trial/runtime" PATH="$PWD/trial/runtime/bin:$PATH" marble-python trial/stage/audit_check.py
