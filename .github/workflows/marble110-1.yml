@@ -1,0 +1,86 @@
+name: Marble 110.1 release and static inventory
+on:
+  push:
+    branches: [work/marble110]
+    paths: ['.github/workflows/marble110-1.yml', '.github/release1101/**']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: marble-110-1
+  cancel-in-progress: false
+env:
+  GH_REPO: ${{ github.repository }}
+  TAG: marble-110.1
+  FILE: Marble110.1-6.6.167-Combined.zip
+jobs:
+  assemble:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: .github/release1101
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/release1101
+      - name: Read pinned inputs and assemble release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=Marble110-6.6.167-Combined.zip
+          gh release download marble-110 -p "$base"
+          echo "954708cfcaef7860180744e58b0273372265b1352618fc07c622532581b7073d  $base" | sha256sum -c -
+          gh api "repos/$GH_REPO/actions/artifacts/18391335053/zip" > build108-nova.zip
+          gh api "repos/$GH_REPO/actions/artifacts/18390401747/zip" > build108-rootless.zip
+          echo '7e8a2592b67ad08764051059e490399d3a1b7bccae2258a6da788a1a55c84e23  build108-nova.zip' | sha256sum -c -
+          echo 'b9d1791ebac086cdeb9f92f8dae76a3c80e3611aa412b2572ee6eadd4f8daceb  build108-rootless.zip' | sha256sum -c -
+          python3 inventory.py "$base" .
+          git diff --exit-code -- MARBLE110.1.md
+          python3 make.py
+          sha256sum "$FILE" | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: marble110-1
+          path: |
+            .github/release1101/Marble110.1-6.6.167-Combined.zip
+            .github/release1101/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+  publish:
+    needs: assemble
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: marble110-1
+      - name: Publish regular release and compare downloaded bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          cat > notes <<'NOTES'
+          POCO F5 / Redmi Note 12 Turbo (marble). Linux 6.6.167. Единый ZIP с выбором Nova или Rootless.
+
+          • Проверка целостности профилей, правил vendor и DTBO до сборки образов. Дополнительная сверка 86 ранних модулей с комплектом из 441 модуля vendor_dlkm.
+          • Установщик показывает SHA-256 резервной копии и сверяет её ещё раз после подтверждения. Оставьте оригинал на телефоне и сохраните копию вне устройства.
+          • Внутри ZIP в notices/Marble-110.1.md приведён статический аудит 40 направлений. Ядра, модули, библиотеки, DTBO и Recovery прежние. Если уже установлена 110, перепрошивка ради производительности не требуется.
+          • Для 110.1 испытания на телефоне, стендовые прогоны и проверка 24–72 часа не проводились. Плавность, автономность, физический OTG и загрузка на отдельных портах HyperOS 3/4 не подтверждены.
+          • Нужны разблокированный загрузчик, доступ к /data и отсутствие активного OTA. В режиме AVB 0x1 допускается только известный порт на слоте A с заменой ключа vbmeta. Принятие ключа загрузчиком и полное дерево product не подтверждены. В поддерживаемых режимах 0x2/0x3 установленный vbmeta сохраняется.
+
+          Installer update and 40-area static review. No kernel changes or device trials. Back up off-device before writing.
+          NOTES
+          printf '\n[Отчёт по 40 направлениям](https://github.com/%s/blob/%s/.github/release1101/MARBLE110.1.md)\n\nSHA-256 `%s`\n' "$GH_REPO" "$GITHUB_SHA" "$(cut -d' ' -f1 SHA256SUMS)" >> notes
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" "$FILE" --target "$GITHUB_SHA" --latest --title 'Marble 110.1 · Linux 6.6.167 · Nova + Rootless' --notes-file notes
+          fi
+          gh release view "$TAG" --json url,isDraft,isPrerelease,assets | tee release.json
+          jq -e --arg file "$FILE" '(.isDraft==false and .isPrerelease==false and [.assets[].name]==[$file])' release.json
+          gh release download "$TAG" -p "$FILE" -D verify
+          cmp "$FILE" "verify/$FILE"
+          sha256sum "verify/$FILE"
