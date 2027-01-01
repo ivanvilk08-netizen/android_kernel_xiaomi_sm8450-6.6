@@ -1,0 +1,36 @@
+name: Telegram Marble 111 Finale (once)
+on:
+  push:
+    branches: [work/marble111]
+    paths: ['.github/workflows/telegram-release-111.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.event.before == '775ac8157e5507e4846b3b09b6848f523e5e2486' && github.run_attempt == 1 && github.repository == 'ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 058621b24d6cbc8e371f0c9075baa97d7c070e6f
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Verify the configured channel and send one bilingual post
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os, sys
+          sys.path.insert(0, ".github/scripts")
+          from telegram_marble import verify_channel, telegram_call
+          channel = "@MarbleKernelUpdates"
+          message = "🏁 <b>MARBLE 111 · FINALE</b>\nPOCO F5 / Redmi Note 12 Turbo\nLinux 6.6.167 · Nova + Rootless\n\n🇷🇺 <b>Финал серии</b>\n\nВ одном ZIP две свежие сборки ядра. В WALT убрали лишние срабатывания ускорения мультитача, в Adreno сократили обращения к данным о контекстах. Обновили проверку страниц ZRAM, обработку простоя UFS и расчёт пропускной способности при воспроизведении нескольких видео.\n\n<b>Установщик</b> теперь показывает запас места в vendor_dlkm и итог записи. Исправили старую метку 106. Для AVB 0x0 добавили проверку подписей и системных разделов. Нулевые флаги сохраняются.\n\n⚠️ На 0x0 и поддерживаемом 0x1 меняется ключ AVB. Загрузчик может его не принять. Для поддерживаемых 0x2/0x3 сохраняется vbmeta. До записи сохраните копию ZIP отката вне телефона. На реальном устройстве 111 пока не проверяли.\n\n🇬🇧 <b>Series finale</b>\n\nTwo fresh kernel builds in one ZIP. WALT skips redundant multitouch boosts and Adreno avoids unnecessary context reads. This release also updates ZRAM page scans, UFS idle handling and bandwidth estimates for concurrent video decoding.\n\n<b>Recovery</b> reports vendor_dlkm headroom and a write summary. The old 106 label is gone. The new AVB 0x0 path checks signatures and system partitions while keeping flags at zero.\n\n⚠️ AVB 0x0 and supported 0x1 installations use a new signing key that the bootloader may reject. Supported 0x2/0x3 installations retain vbmeta. Copy the restore ZIP off-device before writing. No on-device testing yet.\n\n📦 <a href=\"https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/tag/marble-111\">Скачать · Download · SHA-256</a>\n\n#MarbleKernel #POCOF5 #RedmiNote12Turbo"
+          assert len(message.encode("utf-16-le")) // 2 < 4096
+          token = os.environ["TELEGRAM_BOT_TOKEN"]
+          chat = verify_channel(token,channel)
+          assert chat["type"]=="channel"
+          result = telegram_call(token,"sendMessage",{"chat_id":str(chat["id"]),"text":message,"parse_mode":"HTML","disable_web_page_preview":"true"})
+          assert result["chat"]["id"]==chat["id"] and result["message_id"]>0
+          print("Published https://t.me/MarbleKernelUpdates/"+str(result["message_id"]))
+          PY
