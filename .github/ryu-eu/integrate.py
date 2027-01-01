@@ -1,5 +1,5 @@
 """Marble 111.1 RYUOS Xiaomi.EU 261230 integration. Offline. No devices or installer."""
-import os,sys,hashlib,struct,io,json,zipfile,shutil,subprocess
+import tempfile,os,sys,hashlib,struct,io,json,zipfile,shutil,subprocess
 from pathlib import Path
 import stage as st
 from stage import recipes as r
@@ -17,6 +17,7 @@ assert original['vendor']=='a1d40025c142d4c218a4238f9438ac70153f15d8d7bd7016f8fc
 assert original['vendor_dlkm']=='815b1c42120732726f18998a45b4c3af53edc0aea11815904854af1a4554b4d6'
 assert original['dtbo']=='9c769d8ad57df5590a0fe682fed42b3a641d5f8f4eb764e637f3fa1be800e5ee'
 assert limits['vendor']==1585061888 and limits['vendor_dlkm']==28925952
+assert all(p.is_file() and not p.is_symlink() for p in src.values())
 assert st.ext106.preflight(src,limits)=='erofs'
 upgrade,prefix,dtb_hash=st.detect(src,limits)
 assert not upgrade
@@ -31,6 +32,20 @@ for d in desc+sys_desc:
         extent=max(d.tree_offset+d.tree_size,d.fec_offset+d.fec_size,d.image_size)
         gaps[d.partition_name]=extent-layout[d.partition_name]
 assert len(gaps)==7 and min(gaps.values())>0
+requirements={}
+for n in ('system','product','system_ext','mi_ext','odm'):
+    assert layout[n]==limits[n]
+    with src[n].open('rb') as f:
+        f.seek(1024)
+        sb=f.read(128)
+    assert sb[:4]==bytes.fromhex('e2e1f5e0')
+    actual=struct.unpack_from('<I',sb,36)[0]<<sb[12]
+    assert actual==layout[n]
+    cap=actual
+    while cap-st.avbtool.calc_hash_level_offsets(cap,4096,32)[1]-69632<actual:
+        cap+=4096
+    requirements[n]={'erofs':actual,'minimum_with_sha256_tree_no_fec':cap}
+    print('AVB geometry',n,requirements[n])
 for n in ('boot','dtbo','vendor_boot'):
     try: st.guard_old_image(src[n],st.only_hash(desc,n))
     except ValueError:
@@ -51,7 +66,7 @@ with zipfile.ZipFile('base.zip') as archive:
         kernel=archive.read("kernels/"+v)
         assert hashlib.sha256(kernel).hexdigest()==binding['image']
         assert st.kernel_name(kernel)=='6.6.167-4k-marble-r1'
-        (variant/'Image').write_bytes(kernel)
+        print(v,"kernel",binding["image"])
         (variant/'boot.img').write_bytes(st.patch_boot(src['boot'],kernel))
         st.prepare_dtbo_payload(src,archive,prefix,cfg,profile,desc,hdr,limits,variant/'dtbo.img')
         meta=json.loads(archive.read(f'payload/{v}/module-layout.json'))
@@ -94,18 +109,33 @@ with zipfile.ZipFile('base.zip') as archive:
                 print(v,part,'standalone descriptor and payload OK',sha(file),flush=True)
             assert st.boot_parts((variant/'boot.img').read_bytes())[1]==kernel
             report['variants'][v]=data
-            # Avoid duplicating an entire proprietary vendor partition in the kernel kit.
-            for part in ('vendor','vendor_dlkm'):
-                file=variant/(part+'.img')
-                delta=variant/(part+'.img.delta')
-                subprocess.run(['xdelta3','-e','-S','none','-B','536870912','-s',src[part],file,delta],check=True)
-                test=work/'reconstruction.img'
-                subprocess.run(['xdelta3','-d','-B','536870912','-s',src[part],delta,test],check=True)
-                assert sha(test)==sha(file)
-                data[part]['padded_sha256']=sha(file)
-                file.unlink();test.unlink()
+            data['kernel_sha256']=binding['image']
+            data['vendor_dlkm']['padded_sha256']=sha(variant/'vendor_dlkm.img')
+            data['vendor']['padded_sha256']=sha(variant/'vendor.img')
+            with r.mounted(src['vendor'],work) as before, r.mounted(variant/'vendor.img',work) as after:
+                with zipfile.ZipFile(variant/'vendor.changes.zip','w',compression=zipfile.ZIP_DEFLATED) as out:
+                    changes=r.fs_recipe(out,'vendor',before,after)
+                    out.writestr('changes.json',json.dumps(changes,sort_keys=True))
+                print('vendor changes',len(changes))
+                with zipfile.ZipFile(variant/'vendor.changes.zip') as inp:
+                    expected=r.inventory(after)
+                    with tempfile.TemporaryDirectory(dir=work) as d:
+                        check=Path(d)/'vendor.img'
+                        r.fs_stage(inp,before,json.loads(inp.read('changes.json')),work,str(Path('mkfs.sh').resolve()),'vendor',check)
+                        with r.mounted(check,work) as rebuilt:
+                            got=r.inventory(rebuilt)
+                            assert expected.keys()==got.keys()
+                            assert not any(r.filesystem_differences(expected[n],got[n]) for n in got)
+                            print('Verified compact vendor reconstruction',len(got))
+            (variant/'vendor.img').unlink()
             print(v,'validated',flush=True)
 assert {n:sha(p) for n,p in src.items()}==original
+report['system_geometry']=requirements
+for file in ['recipes.py','image_layout.py','avbtool.py']:
+    shutil.copy('stage/'+file,dist)
+rp=dist/'recipes.py'
+rp.write_text(''.join(l for l in rp.read_text().splitlines(True) if not l.startswith('sys.path.insert(')))
+shutil.copy('.github/ryu-eu/vendor_rebuild.py',dist)
 (dist/'profile.json').write_text(json.dumps(report,indent=2))
 shutil.copy('.github/ryu-eu/README.md',dist)
 (dist/'SHA256SUMS').write_text(''.join(f'{sha(p)}  {p.relative_to(dist)}\n' for p in sorted(dist.rglob('*')) if p.is_file()))

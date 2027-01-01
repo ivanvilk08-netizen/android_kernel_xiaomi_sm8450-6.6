@@ -1,14 +1,13 @@
-# Marble 111.1 · ProjectRYU EU261230 · engineering build
-POCO F5 / Redmi Note 12 Turbo (marble), OS3.0.5.0.VMRCNXM Xiaomi.EU.
+# Marble 111.1 · RYUOS Xiaomi.EU 261230 · RC
+POCO F5 / Redmi Note 12 Turbo · OS3.0.5.0.VMRCNXM · Linux 6.6.167
 
-Только для проверки сборки на компьютере. Архив не предназначен для установки. Не прошивайте отдельные образы. Исходные дескрипторы AVB расходятся с vendor_boot и размерами логических разделов. Требуется согласованная сборка прошивки и корректная подпись до испытания на телефоне. Recovery и vbmeta в комплект не входят.
+Для проверки на компьютере. Архив не предназначен для установки через Recovery или Fastboot. Не записывайте образы в разделы. Подпись всей сборки и проверка загрузки на телефоне не выполнены. Подробные размеры пяти исходных системных разделов и требования AVB приведены в profile.json.
 
-Offline development kit only. Do not flash. Each folder contains one Marble 111 Linux 6.6.167 Image, boot and vendor_boot rebuilt from RYUOS with its own ramdisks, Marble DTBO and binary deltas against the matching logical vendor and vendor_dlkm images. There is no bootloader-trusted signature for the set. The hashes and trees are for offline verification. Do not combine variants. No boot, hardware or power tests have been performed.
+Each variant contains boot.img with the matching Marble 111 kernel and EU ramdisk, vendor_boot.img with early drivers, dtbo.img, vendor_dlkm.img and a file-level vendor changes archive. The existing OS metadata is incompatible with the new set. Image integrity checks do not imply trust by any device. This is not a flashable ZIP. No partition modification tools or signing keys included.
 
-Verify SHA256SUMS in the extracted directory. The profile lists the source hashes for raw, unsparsed partitions. The deltas use xdelta3 with a 512 MiB window. To reproduce a partition for offline inspection only, run from one variant directory with the matching raw input image in a separate folder.
+On a disposable Linux build host verify SHA256SUMS before use. To reconstruct the unsigned vendor filesystem from the original raw EU261230 image in an empty staging directory, use Python 3.12 with a recent mkfs.erofs supporting --tar=f and EROFS loop mount privileges.
 
-    xdelta3 -d -B 536870912 -s ../input/vendor.img vendor.img.delta vendor.check.img
-    xdelta3 -d -B 536870912 -s ../input/vendor_dlkm.img vendor_dlkm.img.delta vendor_dlkm.check.img
+    sha256sum -c SHA256SUMS
+    sudo python3 -B vendor_rebuild.py nova /path/to/ryu/vendor.img output-nova
 
-Compare reconstructed SHA-256 values with padded_sha256 in profile.json.
-Kernel sources, build workflows and integration code are in ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6 at work/marble1111-ryu-eu. Marble 111 build b3e9d23ca463b0400ab8c66103eff285d4506463.
+Choose rootless and a separate output directory for the other variant. The output is a filesystem for integration, not an AVB-signed partition. The package excludes the ROM, recovery, vbmeta, and flashing instructions. The profile hashes for padded vendor refer to the CI staging image before conversion to file-level changes. Build source is ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6, branch work/marble1111-ryu-eu.
