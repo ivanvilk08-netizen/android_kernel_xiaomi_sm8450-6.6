@@ -35,7 +35,8 @@ jobs:
           assert p.read_bytes()==a.ljust(100663296-64,b'\0')+b
           Path('avbtool.py').write_bytes(z.read('stage/avbtool.py'))
           PY
-          python3 avbtool.py verify_image --image out/Marble111-Nova-original-recovery.img
+          ln out/Marble111-Nova-original-recovery.img recovery.img
+          python3 avbtool.py verify_image --image recovery.img
           cd out
           sha256sum *.img | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
