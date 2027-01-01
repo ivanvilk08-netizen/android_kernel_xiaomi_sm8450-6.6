@@ -60,19 +60,56 @@ jobs:
           with cf.ThreadPoolExecutor(5) as pool:
               zs=[z for z in pool.map(test,['downloads.sourceforge.net']+[x+'.dl.sourceforge.net' for x in ('netix','phoenixnap','pilotfiber','master','kumisystems','freefr','deac-riga','gigenet')]) if z]
           assert zs
-          sizes=dict(boot=201326592,dtbo=25165824,vendor_boot=100663296,vbmeta=131072,vbmeta_system=131072)
-          for info in zs[0].infolist():
-              name=info.filename.split('/')[-1]
-              if not re.fullmatch(r'[a-zA-Z0-9._-]{1,120}',name):continue
-              print("file",name,info.file_size,info.compress_size)
-              part=name.removesuffix('.img')
-              if part not in sizes or info.file_size>sizes[part]:continue
-              for z in zs:
-                  try:
-                      data=z.read(info.filename)
-                      assert len(data)==info.file_size
-                      print("part",part,len(data),hashlib.sha256(data).hexdigest(),"zero-padded",hashlib.sha256(data.ljust(sizes[part],b'\0')).hexdigest())
-                      break
-                  except Exception as e:print(type(e).__name__,str(e)[:90])
-              else:raise RuntimeError(name)
+          import struct
+          for z in zs:
+              try:
+                  info,=[i for i in z.infolist() if i.filename.split('/')[-1]=='super.img']
+                  with z.open(info) as f: stream=f.read(1048576)
+                  break
+              except Exception as e: print(str(e)[:100])
+          else: raise RuntimeError('super')
+          magic,maj,minor,hs,cs,bs,blocks,chunks,crc=struct.unpack_from('<I4H4I',stream)
+          assert magic==0xed26ff3a and bs==4096 and hs>=28 and cs>=12
+          print('capacity',bs*blocks)
+          data=bytearray(); off=hs
+          while len(data)<262144:
+              tag,_,count,total=struct.unpack_from('<2H2I',stream,off)
+              length=min(count*bs,262144-len(data))
+              if tag==0xcac1:data.extend(stream[off+cs:off+cs+length])
+              elif tag==0xcac2:data.extend(stream[off+cs:off+cs+4]*(length//4))
+              elif tag==0xcac3:data.extend(bytes(length))
+              else:raise ValueError(tag)
+              assert total>=cs
+              off+=total
+          h=data[12288:]
+          assert h[:4]==b'0PLA'
+          def n(x):return struct.unpack_from('<I',h,x)[0]
+          hdr=n(8);t=h[hdr:hdr+n(44)]
+          assert hashlib.sha256(t).digest()==h[48:80]
+          assert hashlib.sha256(h[:12]+bytes(32)+h[44:hdr]).digest()==h[12:44]
+          assert n(88)==52 and n(100)==24
+          for i in range(n(84)):
+              name,attr,start,count,group=struct.unpack_from('<36sIIII',t,n(80)+52*i)
+              size=sum(struct.unpack_from('<Q',t,n(92)+j*24)[0]*512 for j in range(start,start+count))
+              if size:print("LP",name.rstrip(b'\0'),size)
+          def image(name):
+              entry,=[i for i in z.infolist() if i.filename.split('/')[-1]==name+'.img']
+              assert entry.file_size<110000000
+              return z.read(entry)
+          vb=image('vbmeta')
+          def big(pos):return struct.unpack_from('>Q',vb,pos)[0]
+          p=256+big(12)+big(96);end=p+big(104)
+          assert end<=len(vb)
+          while p<end:
+              if big(p)==2:
+                  length=big(p+16)
+                  alg=vb[p+24:p+56].rstrip(b'\0').decode()
+                  a,b,c=struct.unpack_from('>III',vb,p+56)
+                  k=p+132
+                  part=vb[k:k+a].decode()
+                  if part in ('dtbo','vendor_boot'):
+                      payload=image(part)
+                      salt=vb[k+a:k+a+b]
+                      print("descriptor",part,length,alg,hashlib.new(alg,salt+payload[:length]).digest()==vb[k+a+b:k+a+b+c])
+              p+=16+big(p+8)
           PY
