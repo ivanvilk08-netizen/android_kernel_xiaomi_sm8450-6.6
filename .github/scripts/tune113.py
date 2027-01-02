@@ -25,10 +25,15 @@ gs=sub(g.read_text(),'if (!busy && id <= 1)','''/* Six 120 Hz intervals of zero 
 \tif (!busy && id == 3)
 \t\treturn 6U * (1000000U / 120U);
 \tif (!busy && id <= 1)''')
-gs=sub(gs,'return recent >= FLOOR || (profile <= 1 && total >= 2ULL * idle);',
-'''/* Small idle samples can outlive the last job indefinitely. */
-\treturn recent >= FLOOR || ((profile <= 1 || profile == 3) &&
-\t\t\t\t   total >= 2ULL * idle);''')
+gs=sub(gs,'if (recent >= FLOOR)\n\t\treturn true;\n\tif (profile > 1)',
+'''if (recent >= FLOOR)
+\t\treturn true;
+\t/* A series of short idle samples can outlive the last job.
+\t * Allow two full windows in gaming, even for very small tails.
+\t */
+\tif (profile == 3)
+\t\treturn total >= 2ULL * idle;
+\tif (profile > 1)''')
 gs=sub(gs,'busy * 100 <= total * 4 &&','busy * 25 <= total &&')
 gs=sub(gs,'work * 100 <= recent * 4;','work * 25 <= recent;')
 # Expiry of an empty decoder must cause a bus refresh when another session

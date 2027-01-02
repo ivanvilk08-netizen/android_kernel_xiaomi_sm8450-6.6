@@ -4,7 +4,7 @@ name: Marble 113 Rootless and Nova candidate AMD Linux 6.6.167 kernel build
 on:
   push:
     branches: [work/marble113]
-    paths: ['.github/workflows/marble113-build.yml']
+    paths: ['.github/workflows/marble113-build.yml', '.github/scripts/tune113.py']
   workflow_dispatch:
 
 permissions:
