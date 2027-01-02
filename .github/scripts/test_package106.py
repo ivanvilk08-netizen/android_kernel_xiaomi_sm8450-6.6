@@ -51,7 +51,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
             expected_diff=['macsec']
             if workflow in ('marble108-build.yml','marble108-package.yml'):
                 expected_diff=['governor_msm_adreno_tz','macsec','sched_walt']
-            if workflow in ('marble111-package.yml','marble112-package.yml'):
+            if workflow in ('marble111-package.yml','marble112-package.yml','marble113-package.yml'):
                 expected_diff=['governor_msm_adreno_tz','macsec','msm_video','sched_walt','ufs_qcom','zram']
             assert diff==expected_diff,diff
             older = extract('base88.zip',v)
