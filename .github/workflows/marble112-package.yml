@@ -4,7 +4,7 @@ name: Marble 112 Combined RC package for verified Nova and Rootless
 on:
   push:
     branches: [work/marble112]
-    paths: ['.github/workflows/marble112-package.yml']
+    paths: ['.github/workflows/marble112-package.yml', '.github/scripts/prepare112.py', '.github/scripts/verify112.py']
   workflow_dispatch:
 
 permissions:
