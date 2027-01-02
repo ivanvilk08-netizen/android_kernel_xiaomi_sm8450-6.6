@@ -1,0 +1,107 @@
+name: Publish Marble 113 RC and announce once
+on:
+  push:
+    branches: [work/marble113]
+    paths: ['.github/workflows/release113-rc.yml']
+permissions: {}
+jobs:
+  publish:
+    if: github.event.before == '4fcd9931e4dfb824ff6c5797a5f379ec063c13b9' && github.run_attempt == 1 && github.repository == 'ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_REPO: ${{ github.repository }}
+      TAG: marble-113-rc
+      FILE: Marble113-6.6.167-Combined-RC.zip
+      BASE: 4fcd9931e4dfb824ff6c5797a5f379ec063c13b9
+      HASH: b202278f5217b129742fc6b6223192381a3c88b3a4d92c764f97b44b826b568d
+    steps:
+      - name: Validate the exact RC artifact and publish as prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/53285200462" | jq -e '.conclusion=="success" and .head_sha==env.BASE and .path==".github/workflows/marble113-package.yml"'
+          curl -fsSL --retry 4 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GH_REPO/actions/artifacts/18460617494/zip" -o bundle.zip
+          echo '3268714f9e2b848bc32ac9dc59ba2c6b05d52a3813f4adfbe5c7e2ce6c779b8c  bundle.zip' | sha256sum -c -
+          unzip -q bundle.zip "$FILE" SHA256SUMS
+          echo "$HASH  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+          grep -Fqx "$HASH  $FILE" SHA256SUMS
+          cat > notes.md <<'END_NOTES'
+          **⚠️ RYUOS (ProjectRYU) не поддерживается. Не устанавливайте на RYUOS.**  
+          **⚠️ RYUOS (ProjectRYU) is unsupported. Do not flash on RYUOS.**
+          
+          POCO F5 / Redmi Note 12 Turbo (marble) · Linux 6.6.167 · Nova + Rootless · 294.6 MB
+          
+          ## 🇷🇺 Что изменилось с Marble 112
+          
+          - WALT сохраняет первое ускорение CPU. Для повторных касаний предел снижен с 48 до 40 мс в сбалансированном профиле и с 64 до 56 мс в игровом.
+          - В игровом профиле Adreno раньше снижает частоту при простое. Игровой профиль не включается автоматически.
+          - Видеодрайвер снимает просроченный запрос пропускной способности памяти при пересчёте частот. UFS пропускает лишнее обновление частоты CPU, а ZRAM раньше распознаёт часть неоднородных страниц.
+          - Сохранены универсальный DTBO и термозащита. Установщик распознаёт обе сборки 111 и 112.
+          
+          **Перед установкой** — установщик заменяет Recovery на Skyward 0.6.1. При AVB 0x0 и поддерживаемом 0x1 используется новый ключ, который загрузчик может отклонить. Скопируйте ZIP отката за пределы телефона до записи, оставьте оригинал на месте.
+          
+          ## 🇬🇧 Changes since Marble 112
+          
+          - WALT preserves the first CPU boost. Repeat boost caps drop from 48 to 40 ms in balanced mode and from 64 to 56 ms in gaming mode.
+          - Adreno steps down sooner while idle in the manually selected gaming profile.
+          - The video driver retires expired decoder bandwidth requests during clock updates. UFS skips redundant CPU frequency updates and ZRAM detects some mixed pages earlier.
+          - Universal DTBO and thermal protection are unchanged. The installer recognizes both variants of 111 and 112.
+          
+          **Before installing** — the installer replaces recovery with Skyward 0.6.1. AVB 0x0 and supported 0x1 paths use a new key that the bootloader may reject. Copy the restore ZIP off-device before writing and keep the original in place.
+          
+          ## Проверки · Checks
+          
+          [Kernel builds](https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/actions/runs/53280584039) · [Installer tests](https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/actions/runs/53285200462)
+          
+          На телефоне не проверено. Изменения нагрева, автономности и FPS не измерены.  
+          No device tests yet. Temperature, battery life and FPS changes have not been measured.
+          
+          **SHA-256** · `Marble113-6.6.167-Combined-RC.zip`
+          
+          `b202278f5217b129742fc6b6223192381a3c88b3a4d92c764f97b44b826b568d`
+          END_NOTES
+          if gh release view "$TAG" >/dev/null 2>&1 || gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then exit 1; fi
+          gh release create "$TAG" "$FILE" SHA256SUMS --target "$BASE" --prerelease --latest=false --title 'Marble 113 RC · Balance Update · 6.6.167' --notes-file notes.md
+          gh api "repos/$GH_REPO/releases/tags/$TAG" | jq -e '.prerelease and (.draft|not) and (.body|contains("RYUOS")) and (.assets | any(.name==env.FILE and .size==294566799))'
+      - name: Verify the public release and download without credentials
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-all-errors "https://github.com/$GH_REPO/releases/tag/$TAG" -o page.html
+          curl -fsSL --retry 5 --retry-all-errors "https://github.com/$GH_REPO/releases/download/$TAG/$FILE" -o public.zip
+          echo "$HASH  public.zip" | sha256sum -c -
+          echo "Verified https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/tag/marble-113-rc"
+  announce:
+    needs: publish
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 058621b24d6cbc8e371f0c9075baa97d7c070e6f
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Send bilingual release post
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os, sys
+          sys.path.insert(0, ".github/scripts")
+          from telegram_marble import verify_channel, telegram_call
+          message = "⚡ <b>Marble 113 RC · Balance Update</b>\nPOCO F5 / Redmi Note 12 Turbo · Linux 6.6.167\nNova + Rootless · 294.6 MB\n\n⛔ <b>RYUOS (ProjectRYU) не поддерживается. Не устанавливайте на RYUOS.</b>\n<b>RYUOS (ProjectRYU) is unsupported. Do not flash on RYUOS.</b>\n\n🇷🇺 <b>Что изменилось с 112</b>\n\nПервое касание сохраняет полный импульс CPU. При повторных касаниях ускорение стало короче. В игровом профиле Adreno раньше снижает частоту при простое. Профиль выбирается вручную.\n\nПри переключении между видео декодер теперь снимает просроченный запрос пропускной способности памяти. Также обновили UFS и ZRAM. Рабочий DTBO и термозащиту сохранили.\n\n🇬🇧 <b>What changed since 112</b>\n\nThe first touch keeps its full CPU boost. Repeat boosts are shorter. In the manually selected gaming profile, Adreno steps down sooner while idle.\n\nWhen switching videos, the decoder now releases expired memory bandwidth requests. UFS and ZRAM also received updates. The existing DTBO and thermal protections are unchanged.\n\n⚠️ <b>RC</b> · На телефоне пока не тестировали. Установщик заменяет Recovery на Skyward. Загрузчик может отклонить новый ключ AVB. Сохраните ZIP отката вне телефона до записи.\nNo device tests yet. The installer replaces recovery with Skyward. The bootloader may reject the new AVB key. Copy the restore ZIP off-device before writing.\n\n📦 <a href=\"https://github.com/ivanvilk08-netizen/android_kernel_xiaomi_sm8450-6.6/releases/tag/marble-113-rc\">Скачать и проверить SHA-256 · Download and verify SHA-256</a>\n\n#MarbleKernel #POCOF5 #RedmiNote12Turbo"
+          token = os.environ["TELEGRAM_BOT_TOKEN"]
+          chat = verify_channel(token,"@MarbleKernelUpdates")
+          assert chat["type"]=="channel" and chat["username"].lower()=="marblekernelupdates"
+          result = telegram_call(token,"sendMessage",{"chat_id":str(chat["id"]),"text":message,"parse_mode":"HTML","disable_web_page_preview":"true"})
+          assert result["chat"]["id"]==chat["id"] and result["message_id"]>0
+          print("Published https://t.me/MarbleKernelUpdates/"+str(result["message_id"]))
+          PY
