@@ -1,4 +1,4 @@
-name: Marble 112 Nova candidate AMD Linux 6.6.167 kernel build
+name: Marble 112 Rootless and Nova candidate AMD Linux 6.6.167 kernel build
 # Source overlays are verified using Git blob SHA-1 (header + bytes).
 
 on:
@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [nova]
+        variant: [rootless, nova]
     runs-on: ubuntu-24.04
     timeout-minutes: 345
     env:
@@ -505,6 +505,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+          include-hidden-files: true
           path: |
             ${{ runner.temp }}/marble/artifacts/dtbo.img
             ${{ runner.temp }}/marble/artifacts/early.tar.zst
